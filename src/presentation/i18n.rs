@@ -24,15 +24,15 @@ pub fn is_ar() -> bool {
 }
 
 /// Pick the active-language string. New UI strings should use this.
-pub fn tr(en: &'static str, ar: &'static str) -> &'static str {
-    if is_ar() { ar } else { en }
+pub fn tr(en: &'static str, ar: &'static str) -> String {
+    if is_ar() { crate::presentation::arabic_shape::visual(ar) } else { en.to_string() }
 }
 
-pub fn tool_title(tool: Tool) -> &'static str {
+pub fn tool_title(tool: Tool) -> String {
     if !is_ar() {
-        return tool.title();
+        return tool.title().to_string();
     }
-    match tool {
+    crate::presentation::arabic_shape::visual(match tool {
         Tool::Home => "الرئيسية",
         Tool::Merge => "دمج PDF",
         Tool::Split => "تقسيم PDF",
@@ -48,14 +48,14 @@ pub fn tool_title(tool: Tool) -> &'static str {
         Tool::Validate => "التحقق من PDF",
         Tool::DeepInspect => "فحص معمق",
         Tool::Settings => "الإعدادات",
-    }
+    })
 }
 
-pub fn tool_description(tool: Tool) -> &'static str {
+pub fn tool_description(tool: Tool) -> String {
     if !is_ar() {
-        return tool.description();
+        return tool.description().to_string();
     }
-    match tool {
+    crate::presentation::arabic_shape::visual(match tool {
         Tool::Home => "كل أدوات PDF في مكان واحد.",
         Tool::Merge => "دمج عدة ملفات PDF في ملف واحد.",
         Tool::Split => "تقسيم PDF إلي صفحات منفردة أو مجموعات.",
@@ -71,5 +71,5 @@ pub fn tool_description(tool: Tool) -> &'static str {
         Tool::Validate => "التحقق من سلامة بنية PDF.",
         Tool::DeepInspect => "فحص الأجسام والجداول والتدفقات وتصدير QDF.",
         Tool::Settings => "موقع QPDF وتفضيلات التطبيق.",
-    }
+    })
 }

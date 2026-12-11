@@ -1,3 +1,4 @@
+pub mod arabic_shape;
 pub mod components;
 pub mod i18n;
 pub mod shell;

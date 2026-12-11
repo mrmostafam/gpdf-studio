@@ -343,7 +343,7 @@ impl ShellView {
                             .child(tool_icon(tool).size(px(20.0)).text_color(rgb(Theme::accent()))),
                     )
                     .child(div().flex_1())
-                    .child(div().text_color(rgb(Theme::text_muted())).child("→")),
+                    .child(div().text_color(rgb(Theme::text_muted())).child(if crate::presentation::i18n::is_ar() { "←" } else { "→" })),
             )
             .child(div().mt_2().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tool_title(tool)))
             .child(div().mt_1().text_sm().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tool_description(tool)))
@@ -366,7 +366,7 @@ impl ShellView {
                 None => "—".to_string(),
             }
         };
-        let stat = |big: String, label: &'static str, icon: Icon| {
+        let stat = |big: String, label: String, icon: Icon| {
             div()
                 .flex_1()
                 .p_4()
@@ -381,9 +381,9 @@ impl ShellView {
         };
         let mut grid = div().flex().flex_col().gap_3().w_full().child(
             div().flex().flex_row().gap_3()
-                .child(stat(qpdf_big, "QPDF version", Icon::new(IconName::FileText)))
-                .child(stat(format!("{}", tools.len()), "PDF tools", Icon::new(IconName::LayoutGrid)))
-                .child(stat("AES-256".into(), "Encryption", Icon::new(IconName::Lock))),
+                .child(stat(qpdf_big, crate::presentation::i18n::tr("QPDF version", "إصدار QPDF"), Icon::new(IconName::FileText)))
+                .child(stat(format!("{}", tools.len()), crate::presentation::i18n::tr("PDF tools", "أداة PDF"), Icon::new(IconName::LayoutGrid)))
+                .child(stat("AES-256".into(), crate::presentation::i18n::tr("Encryption", "التشفير"), Icon::new(IconName::Lock))),
         );
         for (i, row) in tools.chunks(cols.max(1)).enumerate() {
             let mut r = div().flex().flex_row().gap_3();
@@ -773,14 +773,20 @@ impl Render for ShellView {
         } else {
             root
         };
-        let mut row = div().flex().flex_row().flex_1().min_h_0();
+        let mut row = div().flex().flex_1().min_h_0();
+        row = if crate::presentation::i18n::is_ar() {
+            row.flex_row_reverse()
+        } else {
+            row.flex_row()
+        };
         if !small {
             row = row.child(
                 div()
                     .w(px(if compact { 68.0 } else { 230.0 }))
                     .h_full()
                     .bg(rgb(Theme::sidebar_bg()))
-                    .border_r_1()
+                    .when(crate::presentation::i18n::is_ar(), |d| d.border_l_1())
+                    .when(!crate::presentation::i18n::is_ar(), |d| d.border_r_1())
                     .border_color(rgb(Theme::border()))
                     .p_4()
                     .flex()

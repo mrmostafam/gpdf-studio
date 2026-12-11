@@ -91,9 +91,9 @@ impl Render for SettingsView {
         let mut status_panel = Theme::panel();
         status_panel = match &status {
             Some((exe, v)) => status_panel
-                .child(Self::row(i18n::tr("Status", "الحالة"), i18n::tr("QPDF found", "تم العثور على QPDF").into()))
-                .child(Self::row(i18n::tr("Executable", "الملف التنفيذي"), exe.display().to_string()))
-                .child(Self::row(i18n::tr("Version", "الإصدار"), format!("{}.{}.{}", v.0, v.1, v.2))),
+                .child(Self::row(&i18n::tr("Status", "الحالة"), i18n::tr("QPDF found", "تم العثور على QPDF").into()))
+                .child(Self::row(&i18n::tr("Executable", "الملف التنفيذي"), exe.display().to_string()))
+                .child(Self::row(&i18n::tr("Version", "الإصدار"), format!("{}.{}.{}", v.0, v.1, v.2))),
             None => status_panel.child(
                 div().text_color(rgb(0xe5484d))
                     .child(i18n::tr(
@@ -111,7 +111,7 @@ impl Render for SettingsView {
             .child(status_panel)
             .child(
                 div().flex().flex_row().gap_3().items_center()
-                    .child(Self::label(i18n::tr("Language", "اللغة")))
+                    .child(Self::label(&i18n::tr("Language", "اللغة")))
                     .child(button("lang-en", "English", i18n::lang() == Lang::En, {
                         let entity = entity.clone();
                         move |_, _, cx| entity.update(cx, |v, cx| { v.apply_prefs(Lang::En, Theme::is_dark()); cx.notify(); })
@@ -123,7 +123,7 @@ impl Render for SettingsView {
             )
             .child(
                 div().flex().flex_row().gap_3().items_center()
-                    .child(Self::label(i18n::tr("Theme", "المظهر")))
+                    .child(Self::label(&i18n::tr("Theme", "المظهر")))
                     .child(button("theme-dark", i18n::tr("Dark", "داكن"), Theme::is_dark(), {
                         let entity = entity.clone();
                         move |_, _, cx| entity.update(cx, |v, cx| { v.apply_prefs(i18n::lang(), true); cx.notify(); })
@@ -134,9 +134,9 @@ impl Render for SettingsView {
                     })),
             )
             .child(file_row(
-                i18n::tr("QPDF executable (blank = auto-detect)", "ملف QPDF التنفيذي (فارغ = كشف تلقائي)"),
+                &i18n::tr("QPDF executable (blank = auto-detect)", "ملف QPDF التنفيذي (فارغ = كشف تلقائي)"),
                 self.chosen.as_ref(),
-                i18n::tr("Auto-detect from PATH", "كشف تلقائي من PATH"),
+                &i18n::tr("Auto-detect from PATH", "كشف تلقائي من PATH"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new().pick_file() {
                         browse_entity.update(cx, |v, cx| {

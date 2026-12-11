@@ -22,7 +22,7 @@ fn settings_path() -> Option<PathBuf> {
 pub fn load() -> Settings {
     let Some(path) = settings_path() else { return Settings::default() };
     let Ok(text) = std::fs::read_to_string(&path) else { return Settings::default() };
-    serde_json::from_str(&text).unwrap_or_default()
+    serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).unwrap_or_default()
 }
 
 /// Save settings, creating the config directory as needed.
