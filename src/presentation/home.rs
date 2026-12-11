@@ -29,7 +29,7 @@ pub fn tool_card(entity: Entity<ShellView>, tool: Tool, index: usize) -> impl In
             div().flex().flex_row().items_center()
                 .child(
                     div().w(px(36.0)).h(px(36.0)).rounded_lg()
-                        .bg(rgb(Theme::hover_bg()))
+                        .bg(gpui_kit::rgba(Theme::accent_tint()))
                         .flex().items_center().justify_center()
                         .child(tool_icon(tool).size(px(20.0)).text_color(rgb(Theme::accent()))),
                 )
@@ -62,7 +62,7 @@ pub fn home(entity: Entity<ShellView>, engine: &crate::application::EngineHandle
             .child(
                 div().flex().flex_row().items_center().gap_2()
                     .child(icon.size(px(18.0)).text_color(rgb(Theme::accent())))
-                    .child(div().text_xl().text_color(rgb(Theme::text())).child(big)),
+                    .child(div().text_2xl().text_color(rgb(Theme::text())).child(big)),
             )
             .child(div().mt_1().text_sm().text_color(rgb(Theme::text_muted())).child(label))
     };

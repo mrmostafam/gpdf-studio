@@ -89,6 +89,11 @@ impl Theme {
     pub fn accent_tint() -> u32 {
         (Self::accent() << 8) | 0x2e
     }
+
+    /// Accent color at ~8% alpha for subtle large-area tints (drop zones).
+    pub fn accent_tint_soft() -> u32 {
+        (Self::accent() << 8) | 0x14
+    }
     pub fn success() -> u32 {
         0x46a758
     }

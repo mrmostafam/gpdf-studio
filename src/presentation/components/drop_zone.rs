@@ -20,6 +20,7 @@ pub fn drop_zone(
         .border_1()
         .border_dashed()
         .border_color(rgb(Theme::accent()))
+        .bg(gpui_kit::rgba(Theme::accent_tint_soft()))
         .flex()
         .flex_col()
         .items_center()
@@ -29,7 +30,7 @@ pub fn drop_zone(
         .on_mouse_up(MouseButton::Left, on_click)
         .child(
             Icon::new(IconName::FileDown)
-                .size(px(28.0))
+                .size(px(34.0))
                 .text_color(rgb(Theme::accent())),
         )
         .child(div().mt_1().text_color(rgb(Theme::text())).child(label))

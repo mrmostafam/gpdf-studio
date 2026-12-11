@@ -2,7 +2,10 @@ use std::path::PathBuf;
 
 use gpui_kit::{div, prelude::*, rgb, App, MouseUpEvent, Window};
 
-use crate::presentation::components::button::button;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+
+use crate::presentation::components::button::button_with_icon;
 use crate::presentation::theme::Theme;
 
 /// Label + selected-path display + Browse button (dialog opened by caller).
@@ -39,6 +42,12 @@ pub fn file_row(
                         .text_color(rgb(color))
                         .child(shown),
                 )
-                .child(button("browse", crate::presentation::i18n::tr("Browse…", "استعراض…"), false, on_browse)),
+                .child(button_with_icon(
+                    "browse",
+                    Icon::new(IconName::FolderOpen),
+                    crate::presentation::i18n::tr("Browse…", "استعراض…"),
+                    false,
+                    on_browse,
+                )),
         )
 }

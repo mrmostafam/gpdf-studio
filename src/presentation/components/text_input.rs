@@ -351,7 +351,7 @@ impl Render for TextInput {
             .border_color(rgb(if focused { Theme::accent() } else { Theme::border() }))
             .rounded_md()
             .px_3()
-            .py_2()
+            .py_3()
             .child(TextElement { input: cx.entity() })
     }
 }
