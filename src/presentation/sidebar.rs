@@ -57,7 +57,7 @@ pub fn sidebar_item(entity: Entity<ShellView>, tool: Tool, selected: bool, compa
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(if selected { rgb(Theme::accent_tint()) } else { rgb(Theme::sidebar_bg()) })
+                    .bg(if selected { gpui_kit::rgba(Theme::accent_tint()) } else { rgb(Theme::sidebar_bg()) })
                     .child(
                         tool_icon(tool)
                             .size(px(18.0))
@@ -75,7 +75,7 @@ pub fn sidebar_item(entity: Entity<ShellView>, tool: Tool, selected: bool, compa
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(if selected { rgb(Theme::accent_tint()) } else { rgb(Theme::sidebar_bg()) })
+                    .bg(if selected { gpui_kit::rgba(Theme::accent_tint()) } else { rgb(Theme::sidebar_bg()) })
                     .child(
                         tool_icon(tool)
                             .size(px(16.0))

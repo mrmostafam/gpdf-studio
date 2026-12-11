@@ -261,7 +261,7 @@ impl ShellView {
         div()
             .absolute()
             .inset_0()
-            .bg(gpui_kit::rgba(0x59000000))
+            .bg(gpui_kit::rgba(0x00000059))
             .on_mouse_up(MouseButton::Left, {
                 let e = entity.clone();
                 move |_, _, cx| {

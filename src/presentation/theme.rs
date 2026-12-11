@@ -85,9 +85,9 @@ impl Theme {
     pub fn hover_bg() -> u32 {
         Self::pick(0x2c2c3a, 0xe4e4f0)
     }
-    /// Accent color at ~18% alpha (gpui rgba is AARRGGBB) for selected tiles.
+    /// Accent color at ~18% alpha (gpui rgba is RRGGBBAA) for selected tiles.
     pub fn accent_tint() -> u32 {
-        0x2e00_0000 | (Self::accent() & 0x00ff_ffff)
+        (Self::accent() << 8) | 0x2e
     }
     pub fn success() -> u32 {
         0x46a758
