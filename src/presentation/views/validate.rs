@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gpui::{div, prelude::*, px, rgb, Context, Render, Task, Window};
+use gpui_kit::{div, prelude::*, px, rgb, Context, Render, Task, Window};
 
 use crate::application::{validate, EngineHandle};
 use crate::domain::error::AppError;
@@ -36,7 +36,7 @@ impl ValidateView {
         self.status = Status::Idle;
     }
 
-    fn status_panel(&self) -> gpui::Div {
+    fn status_panel(&self) -> gpui_kit::Div {
         let mut panel = Theme::panel();
         panel = match &self.status {
             Status::Idle => panel.child(

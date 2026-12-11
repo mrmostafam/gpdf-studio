@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use gpui::{
+use gpui_kit::{
     actions, div, fill, point, prelude::*, px, rgb, size, App, Bounds, Context, Element,
     ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId,
     LayoutId, MouseButton, MouseDownEvent, PaintQuad, Pixels, Point, Render, SharedString,
@@ -221,7 +221,7 @@ impl Element for TextElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
 
-    fn id(&self) -> Option<gpui::ElementId> {
+    fn id(&self) -> Option<gpui_kit::ElementId> {
         None
     }
 
@@ -229,14 +229,14 @@ impl Element for TextElement {
         None
     }
 
-    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui_kit::InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
         let mut style = Style::default();
-        style.size.width = gpui::relative(1.).into();
+        style.size.width = gpui_kit::relative(1.).into();
         style.size.height = window.line_height().into();
         (window.request_layout(style, [], cx), ())
     }
 
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> PrepaintState {
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui_kit::InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> PrepaintState {
         let input = self.input.read(cx);
         let (display, dcur) = input.display();
         let empty = input.content.is_empty();
@@ -263,7 +263,7 @@ impl Element for TextElement {
         PrepaintState { line: Some(line), cursor }
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), state: &mut PrepaintState, window: &mut Window, cx: &mut App) {
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui_kit::InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), state: &mut PrepaintState, window: &mut Window, cx: &mut App) {
         let fh = self.input.read(cx).focus_handle.clone();
         window.handle_input(&fh, ElementInputHandler::new(bounds, self.input.clone()), cx);
         let line = state.line.take().unwrap();
@@ -292,7 +292,7 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::paste))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-            .cursor(gpui::CursorStyle::IBeam)
+            .cursor(gpui_kit::CursorStyle::IBeam)
             .bg(rgb(Theme::panel_bg()))
             .border_1()
             .border_color(rgb(if focused { Theme::accent() } else { Theme::border() }))

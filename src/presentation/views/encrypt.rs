@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gpui::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
+use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
 
 use crate::application::{copy_encryption, encrypt_pdf, EncryptReport, EngineHandle};
 use crate::domain::error::AppError;
@@ -72,7 +72,7 @@ impl EncryptView {
         self.status = Status::Idle;
     }
 
-    fn label(text: &str) -> gpui::Div {
+    fn label(text: &str) -> gpui_kit::Div {
         div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
     }
 
@@ -105,7 +105,7 @@ impl EncryptView {
         })
     }
 
-    fn allow_row(entity: Entity<Self>, id: &str, label: &str, value: bool, apply: fn(&mut Self, bool)) -> gpui::Div {
+    fn allow_row(entity: Entity<Self>, id: &str, label: &str, value: bool, apply: fn(&mut Self, bool)) -> gpui_kit::Div {
         div()
             .flex()
             .flex_row()
@@ -116,7 +116,7 @@ impl EncryptView {
             .child(Self::seg(entity, format!("{id}-deny"), "Disallow".into(), !value, move |v| apply(v, false)))
     }
 
-    fn status_panel(&self) -> gpui::Div {
+    fn status_panel(&self) -> gpui_kit::Div {
         let mut panel = Theme::panel();
         panel = match &self.status {
             Status::Idle => panel.child(

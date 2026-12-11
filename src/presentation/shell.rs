@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::{
+use gpui_kit::{
     div, prelude::*, px, rgb, Context, Entity, ExternalPaths, InteractiveElement, MouseButton,
     Point, Render, ScrollHandle, Window, WindowControlArea,
 };
@@ -22,7 +22,7 @@ pub struct ShellView {
     engine: EngineHandle,
     scroll_handle: ScrollHandle,
     sidebar_scroll: ScrollHandle,
-    saved_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    saved_bounds: Option<gpui_kit::Bounds<gpui_kit::Pixels>>,
     info_view: Entity<InfoView>,
     validate_view: Entity<ValidateView>,
     merge_view: Entity<MergeView>,
@@ -111,7 +111,7 @@ impl ShellView {
             .child(div().mt_1().text_sm().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tool_description(tool)))
     }
 
-    fn home(&self, cx: &mut Context<Self>, cols: usize) -> gpui::Div {
+    fn home(&self, cx: &mut Context<Self>, cols: usize) -> gpui_kit::Div {
         let entity = cx.entity();
         let tools: Vec<Tool> = Tool::ALL
             .iter()
@@ -233,7 +233,7 @@ impl ShellView {
     /// Shared OS-file-drop handler: routes dropped PDFs to the active tool.
     fn drop_handler(
         entity: Entity<Self>,
-    ) -> impl Fn(&ExternalPaths, &mut Window, &mut gpui::App) + 'static {
+    ) -> impl Fn(&ExternalPaths, &mut Window, &mut gpui_kit::App) + 'static {
         move |paths, _, cx| {
             let pdfs = pdf_paths(paths);
             if pdfs.is_empty() {
@@ -304,6 +304,7 @@ impl ShellView {
             .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
             .child(
                 div().id("win-min").px_3().py_1().rounded_md().cursor_pointer()
+                    .window_control_area(WindowControlArea::Min)
                     .text_color(rgb(Theme::text_muted()))
                     .hover(|s| s.bg(rgb(Theme::hover_bg())).text_color(rgb(Theme::text())))
                     .on_mouse_up(MouseButton::Left, |_, window, _| window.minimize_window())
@@ -311,6 +312,7 @@ impl ShellView {
             )
             .child(
                 div().id("win-max").px_3().py_1().rounded_md().cursor_pointer()
+                    .window_control_area(WindowControlArea::Max)
                     .text_color(rgb(Theme::text_muted()))
                     .hover(|s| s.bg(rgb(Theme::hover_bg())).text_color(rgb(Theme::text())))
                     .on_mouse_up(MouseButton::Left, {
@@ -342,6 +344,7 @@ impl ShellView {
             )
             .child(
                 div().id("win-close").px_3().py_1().rounded_md().cursor_pointer()
+                    .window_control_area(WindowControlArea::Close)
                     .text_color(rgb(Theme::text_muted()))
                     .hover(|s| s.bg(rgb(Theme::error())).text_color(rgb(0xffffff)))
                     .on_mouse_up(MouseButton::Left, |_, _, cx| cx.quit())
@@ -358,7 +361,7 @@ impl Render for ShellView {
         let small = vw < px(760.0);
         let cols = if vw >= px(1000.0) { 3 } else if vw >= px(640.0) { 2 } else { 1 };
 
-        let mut nav_items: Vec<gpui::AnyElement> = Vec::new();
+        let mut nav_items: Vec<gpui_kit::AnyElement> = Vec::new();
         let mut prev_section = "";
         for t in Tool::ALL {
             let section = t.section();

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gpui::{div, prelude::*, rgb, App, MouseUpEvent, Window};
+use gpui_kit::{div, prelude::*, rgb, App, MouseUpEvent, Window};
 
 use crate::presentation::components::button::button;
 use crate::presentation::theme::Theme;

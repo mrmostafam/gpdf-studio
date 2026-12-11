@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, rgb, Context, Render, Window};
+use gpui_kit::{div, prelude::*, px, rgb, Context, Render, Window};
 
 use crate::application::{EngineHandle, PdfEngine};
 use crate::infrastructure::config::{load as load_settings, save as save_settings, Settings};
@@ -64,11 +64,11 @@ impl SettingsView {
         });
     }
 
-    fn label(text: &str) -> gpui::Div {
+    fn label(text: &str) -> gpui_kit::Div {
         div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
     }
 
-    fn row(label: &str, value: String) -> gpui::Div {
+    fn row(label: &str, value: String) -> gpui_kit::Div {
         div()
             .flex()
             .flex_row()

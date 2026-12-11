@@ -1,6 +1,6 @@
 use std::sync::RwLock;
 
-use gpui::{div, rgb, Styled};
+use gpui_kit::{div, rgb, Styled};
 
 static DARK: RwLock<bool> = RwLock::new(true);
 
@@ -58,12 +58,14 @@ impl Theme {
         Self::pick(0x9a9aad, 0x656576)
     }
 
-    pub fn app_bg() -> gpui::Div {
-        div().bg(rgb(Self::bg())).size_full()
+    pub fn app_bg() -> gpui_kit::Div {
+        // Transparent root lets the Windows 11 Mica backdrop show through
+        // (WindowOptions.window_background = MicaBackdrop).
+        div().size_full()
     }
 
     /// Standard bordered content panel used by every tool's status area.
-    pub fn panel() -> gpui::Div {
+    pub fn panel() -> gpui_kit::Div {
         div()
             .p_5()
             .rounded_md()

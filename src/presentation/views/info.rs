@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gpui::{div, prelude::*, px, rgb, Context, Entity, MouseButton, Render, Task, Window};
+use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, MouseButton, Render, Task, Window};
 
 use crate::application::{get_info_with_password, EngineHandle};
 use crate::domain::error::AppError;
@@ -44,7 +44,7 @@ impl InfoView {
         self.status = Status::Idle;
     }
 
-    fn row(label: &str, value: String) -> gpui::Div {
+    fn row(label: &str, value: String) -> gpui_kit::Div {
         div()
             .flex()
             .flex_row()
@@ -64,7 +64,7 @@ impl InfoView {
         }
     }
 
-    fn status_panel(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         let mut panel = Theme::panel();
         panel = match &self.status {
             Status::Idle => panel.child(

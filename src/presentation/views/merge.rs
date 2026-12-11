@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gpui::{div, prelude::*, px, rgb, Context, Entity, MouseButton, StatefulInteractiveElement, Render, Task, Window};
+use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, MouseButton, StatefulInteractiveElement, Render, Task, Window};
 
 use crate::application::{merge_pdfs, MergeReport, EngineHandle};
 use crate::domain::error::AppError;
@@ -117,7 +117,7 @@ impl MergeView {
             }))
     }
 
-    fn status_panel(&self) -> gpui::Div {
+    fn status_panel(&self) -> gpui_kit::Div {
         let mut panel = Theme::panel();
         panel = match &self.status {
             Status::Idle => panel.child(
@@ -256,7 +256,7 @@ impl Render for MergeView {
                         if running { "Merging…" } else { "Merge PDFs" },
                         true,
                         move |_, _, cx| {
-                            let fail = |entity: &Entity<Self>, cx: &mut gpui::App, msg: String, details: Option<String>| {
+                            let fail = |entity: &Entity<Self>, cx: &mut gpui_kit::App, msg: String, details: Option<String>| {
                                 entity.update(cx, |v, cx| {
                                     v.status = Status::Failed { message: msg, details };
                                     cx.notify();

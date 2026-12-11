@@ -1,4 +1,4 @@
-use gpui::{div, prelude::*, rgb, App, MouseButton, MouseUpEvent, Window};
+use gpui_kit::{div, prelude::*, rgb, App, MouseButton, MouseUpEvent, Window};
 
 use crate::presentation::theme::Theme;
 

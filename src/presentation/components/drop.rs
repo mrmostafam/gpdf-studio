@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gpui::ExternalPaths;
+use gpui_kit::ExternalPaths;
 
 /// Filter dropped paths down to PDFs (case-insensitive extension).
 pub fn pdf_paths(paths: &ExternalPaths) -> Vec<PathBuf> {
