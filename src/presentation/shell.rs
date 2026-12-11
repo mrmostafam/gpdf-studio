@@ -12,6 +12,29 @@ use crate::infrastructure::config;
 use crate::infrastructure::qpdf::{QpdfEngine, StdRunner};
 use crate::presentation::components::drop::pdf_paths;
 use crate::presentation::components::text_input::TextInput;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+
+/// Lucide icon per tool (gpui-kit-assets catalog).
+fn tool_icon(tool: Tool) -> Icon {
+    Icon::new(match tool {
+        Tool::Home => IconName::House,
+        Tool::Merge => IconName::Merge,
+        Tool::Split => IconName::Split,
+        Tool::Extract => IconName::Scissors,
+        Tool::Organize => IconName::Layers,
+        Tool::Attachments => IconName::Paperclip,
+        Tool::Overlay => IconName::Stamp,
+        Tool::Rotate => IconName::RotateCw,
+        Tool::Encrypt => IconName::Lock,
+        Tool::Decrypt => IconName::LockOpen,
+        Tool::Optimize => IconName::Gauge,
+        Tool::Info => IconName::Info,
+        Tool::Validate => IconName::ShieldCheck,
+        Tool::DeepInspect => IconName::FileSearch,
+        Tool::Settings => IconName::Settings,
+    })
+}
 use crate::presentation::state::Tool;
 use crate::presentation::theme::Theme;
 use crate::presentation::views::{
@@ -313,7 +336,12 @@ impl ShellView {
             })
             .child(
                 div().flex().flex_row().items_center()
-                    .child(div().text_sm().text_color(rgb(Theme::accent())).child(format!("{:02}", index + 1)))
+                    .child(
+                        div().w(px(36.0)).h(px(36.0)).rounded_lg()
+                            .bg(rgb(Theme::hover_bg()))
+                            .flex().items_center().justify_center()
+                            .child(tool_icon(tool).size(px(20.0)).text_color(rgb(Theme::accent()))),
+                    )
                     .child(div().flex_1())
                     .child(div().text_color(rgb(Theme::text_muted())).child("→")),
             )
@@ -385,7 +413,6 @@ impl ShellView {
                 });
             });
         if compact {
-            let letter = crate::presentation::i18n::tool_title(tool).chars().next().unwrap_or('?');
             item = item
                 .justify_center()
                 .px_0()
@@ -398,18 +425,19 @@ impl ShellView {
                         .items_center()
                         .justify_center()
                         .bg(if selected { rgb(Theme::accent()) } else { rgb(Theme::sidebar_bg()) })
-                        .text_color(if selected { rgb(0xffffff) } else { rgb(Theme::text_muted()) })
-                        .child(letter.to_string()),
+                        .child(
+                            tool_icon(tool)
+                                .size(px(18.0))
+                                .text_color(rgb(if selected { 0xffffff } else { Theme::text_muted() })),
+                        ),
                 );
         } else {
             item = item
                 .px_3()
                 .child(
-                    div()
-                        .w(px(3.0))
-                        .h(px(16.0))
-                        .rounded_full()
-                        .bg(if selected { rgb(Theme::accent()) } else { rgb(Theme::sidebar_bg()) }),
+                    tool_icon(tool)
+                        .size(px(18.0))
+                        .text_color(rgb(if selected { Theme::accent() } else { Theme::text_muted() })),
                 )
                 .child(crate::presentation::i18n::tool_title(tool));
         }
@@ -434,6 +462,11 @@ impl ShellView {
                     cx.notify();
                 });
             })
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .child(tool_icon(tool).size(px(14.0)).text_color(rgb(if selected { 0xffffff } else { Theme::text_muted() })))
             .child(crate::presentation::i18n::tool_title(tool))
     }
 
