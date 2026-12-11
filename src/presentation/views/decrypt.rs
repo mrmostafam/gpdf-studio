@@ -34,7 +34,7 @@ impl DecryptView {
             engine,
             picked: None,
             output: None,
-            password_input: cx.new(|cx| TextInput::new(cx, "File password", true)),
+            password_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("File password", "كلمة مرور الملف"), true)),
             remove_restrictions: false,
             status: Status::Idle,
             task: None,
@@ -65,11 +65,11 @@ impl DecryptView {
         panel = match &self.status {
             Status::Idle => panel.child(
                 div().text_color(rgb(Theme::text_muted()))
-                    .child("Creates an unprotected copy. The original file is never changed. Only decrypt files you are authorized to open."),
+                    .child(crate::presentation::i18n::tr("Creates an unprotected copy. The original file is never changed. Only decrypt files you are authorized to open.", "يُنشئ نسخة غير محمية. الأصل لا يتغير أبدًا. فكّ تشفير الملفات المصرح لك بفتحها فقط.")),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Decrypting…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Decrypting…", "جارٍ فك التشفير…"))),
             Status::Done(report) => panel
-                .child(div().text_color(rgb(0x46a758)).child("Decryption complete"))
+                .child(div().text_color(rgb(0x46a758)).child(crate::presentation::i18n::tr("Decryption complete", "اكتمل فك التشفير")))
                 .child(
                     div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                         .child(format!("Saved to {}", report.output.display())),
@@ -108,7 +108,7 @@ impl Render for DecryptView {
             .gap_4()
             
                         .when(self.picked.is_none(), |col| {
-                col.child(drop_zone("dz-decrypt", "Drop PDF file here", "or click here to browse", {
+                col.child(drop_zone("dz-decrypt", crate::presentation::i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"), crate::presentation::i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"), {
                     let e = entity.clone();
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
@@ -118,9 +118,9 @@ impl Render for DecryptView {
                 }))
             })
             .child(file_row(
-                "Encrypted PDF file",
+                &crate::presentation::i18n::tr("Encrypted PDF file", "ملف PDF المشفر"),
                 self.picked.as_ref(),
-                "No file selected",
+                crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                         browse_entity.update(cx, |v, cx| {
@@ -131,14 +131,14 @@ impl Render for DecryptView {
                     }
                 },
             ))
-            .child(Self::label("Password"))
+            .child(Self::label(&crate::presentation::i18n::tr("Password", "كلمة المرور")))
             .child(div().max_w(px(320.0)).child(password_input.clone()))
-            .child(div().flex().flex_row().gap_3().items_center().child(Self::label("Also remove restrictions from signed files")).child(button("decrypt-rr", if self.remove_restrictions { "On" } else { "Off" }, self.remove_restrictions, move |_, _, cx| { rr_entity.update(cx, |v, cx| { v.remove_restrictions = !v.remove_restrictions; cx.notify(); }); })))
+            .child(div().flex().flex_row().gap_3().items_center().child(Self::label(&crate::presentation::i18n::tr("Also remove restrictions from signed files", "إزالة قيود الملفات الموقعة أيضًا"))).child(button("decrypt-rr", if self.remove_restrictions { crate::presentation::i18n::tr("On", "مفعّل") } else { crate::presentation::i18n::tr("Off", "معطّل") }, self.remove_restrictions, move |_, _, cx| { rr_entity.update(cx, |v, cx| { v.remove_restrictions = !v.remove_restrictions; cx.notify(); }); })))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(
                         "decrypt-run",
-                        if running { "Decrypting…" } else { "Decrypt PDF" },
+                        if running { crate::presentation::i18n::tr("Decrypting…", "جارٍ فك التشفير…") } else { crate::presentation::i18n::tr("Decrypt PDF", "فك تشفير PDF") },
                         true,
                         move |_, _, cx| {
                             let password = password_input.read(cx).content().to_string();
@@ -149,11 +149,11 @@ impl Render for DecryptView {
                                 });
                             };
                             let Some(input) = picked.clone() else {
-                                fail("Choose an encrypted PDF file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose an encrypted PDF file first.", "اختر ملف PDF مشفرًا أولًا.").into());
                                 return;
                             };
                             let Some(output) = output.clone() else {
-                                fail("Choose an output file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose an output file first.", "اختر ملف إخراج أولًا.").into());
                                 return;
                             };
                             let Some(engine) = engine.clone() else {
@@ -161,7 +161,7 @@ impl Render for DecryptView {
                                 return;
                             };
                             if password.is_empty() {
-                                fail("Enter the file's password.".into());
+                                fail(crate::presentation::i18n::tr("Enter the file's password.", "اكتب كلمة مرور الملف.").into());
                                 return;
                             }
                             let work = cx.background_executor().spawn(async move {
@@ -181,7 +181,7 @@ impl Render for DecryptView {
                                                     details: e.details().map(str::to_owned),
                                                 },
                                             };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });

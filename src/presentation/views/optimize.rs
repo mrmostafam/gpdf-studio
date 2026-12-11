@@ -42,9 +42,9 @@ impl OptimizeView {
             linearize: true,
             object_streams: ObjectStreams::Generate,
             recompress: false,
-            level_input: cx.new(|cx| TextInput::new(cx, "1-9, blank = default", false)),
+            level_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("1-9, blank = default", "1-9، فارغ = افتراضي"), false)),
             images: false,
-            jpeg_input: cx.new(|cx| TextInput::new(cx, "0-100, blank = default", false)),
+            jpeg_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("0-100, blank = default", "0-100، فارغ = افتراضي"), false)),
             status: Status::Idle,
             task: None,
         }
@@ -59,13 +59,13 @@ impl OptimizeView {
         div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
     }
 
-    fn mode_button(entity: Entity<Self>, mode: ObjectStreams, label: &str, selected: bool) -> impl IntoElement {
+    fn mode_button(entity: Entity<Self>, mode: ObjectStreams, label: String, selected: bool) -> impl IntoElement {
         let id = match mode {
             ObjectStreams::Preserve => "opt-os-preserve",
             ObjectStreams::Generate => "opt-os-generate",
             ObjectStreams::Disable => "opt-os-disable",
         };
-        button(id, label.to_string(), selected, move |_, _, cx| {
+        button(id, label, selected, move |_, _, cx| {
             entity.update(cx, |v, cx| {
                 v.object_streams = mode;
                 cx.notify();
@@ -88,12 +88,12 @@ impl OptimizeView {
         panel = match &self.status {
             Status::Idle => panel.child(
                 div().text_color(rgb(Theme::text_muted()))
-                    .child("Structural optimization: linearization, object streams, stream compression, optional flate recompression and size-guarded JPEG image optimization."),
+                    .child(crate::presentation::i18n::tr("Structural optimization: linearization, object streams, stream compression, optional flate recompression and size-guarded JPEG image optimization.", "تحسين هيكلي: تهيئة للويب وتدفقات كائنات وضغط تدفقات وإعادة ضغط وتحسين صور اختياري.")),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Optimizing…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Optimizing…", "جارٍ التحسين…"))),
             Status::Done(report) => {
                 panel = panel
-                    .child(div().text_color(rgb(0x46a758)).child("Optimization complete"))
+                    .child(div().text_color(rgb(0x46a758)).child(crate::presentation::i18n::tr("Optimization complete", "اكتمل التحسين")))
                     .child(
                         div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(format!("Saved to {}", report.output.display())),
@@ -146,7 +146,7 @@ impl Render for OptimizeView {
             .gap_4()
             
                         .when(self.picked.is_none(), |col| {
-                col.child(drop_zone("dz-optimize", "Drop PDF file here", "or click here to browse", {
+                col.child(drop_zone("dz-optimize", crate::presentation::i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"), crate::presentation::i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"), {
                     let e = entity.clone();
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
@@ -156,9 +156,9 @@ impl Render for OptimizeView {
                 }))
             })
             .child(file_row(
-                "PDF file",
+                &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
-                "No file selected",
+                crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                         browse_entity.update(cx, |v, cx| {
@@ -171,10 +171,10 @@ impl Render for OptimizeView {
             ))
             .child(
                 div().flex().flex_row().gap_3().items_center()
-                    .child(Self::label("Linearize (web optimization)"))
+                    .child(Self::label(&crate::presentation::i18n::tr("Linearize (web optimization)", "تهيئة للويب (Linearize)")))
                     .child(button(
                         "opt-linearize",
-                        if linearize { "On" } else { "Off" },
+                        if linearize { crate::presentation::i18n::tr("On", "مفعّل") } else { crate::presentation::i18n::tr("Off", "معطّل") },
                         linearize,
                         move |_, _, cx| {
                             lin_entity.update(cx, |v, cx| {
@@ -184,23 +184,23 @@ impl Render for OptimizeView {
                         },
                     )),
             )
-            .child(Self::label("Object streams"))
+            .child(Self::label(&crate::presentation::i18n::tr("Object streams", "تدفقات الكائنات")))
             .child(
                 div().flex().flex_row().gap_3()
-                    .child(Self::mode_button(cx.entity(), ObjectStreams::Generate, "Generate (smaller)", object_streams == ObjectStreams::Generate))
-                    .child(Self::mode_button(cx.entity(), ObjectStreams::Preserve, "Preserve", object_streams == ObjectStreams::Preserve))
-                    .child(Self::mode_button(cx.entity(), ObjectStreams::Disable, "Disable (older readers)", object_streams == ObjectStreams::Disable)),
+                    .child(Self::mode_button(cx.entity(), ObjectStreams::Generate, crate::presentation::i18n::tr("Generate (smaller)", "إنشاء (أصغر)"), object_streams == ObjectStreams::Generate))
+                    .child(Self::mode_button(cx.entity(), ObjectStreams::Preserve, crate::presentation::i18n::tr("Preserve", "احتفاظ"), object_streams == ObjectStreams::Preserve))
+                    .child(Self::mode_button(cx.entity(), ObjectStreams::Disable, crate::presentation::i18n::tr("Disable (older readers)", "تعطيل (لقارئات أقدم)"), object_streams == ObjectStreams::Disable)),
             )
-            .child(div().flex().flex_row().gap_3().items_center().child(Self::label("Recompress flate streams")).child(button("opt-recompress", if recompress { "On" } else { "Off" }, recompress, move |_, _, cx| { rec_entity.update(cx, |v, cx| { v.recompress = !v.recompress; cx.notify(); }); })))
-            .child(Self::label("Compression level"))
+            .child(div().flex().flex_row().gap_3().items_center().child(Self::label(&crate::presentation::i18n::tr("Recompress flate streams", "إعادة ضغط التدفقات"))).child(button("opt-recompress", if recompress { crate::presentation::i18n::tr("On", "مفعّل") } else { crate::presentation::i18n::tr("Off", "معطّل") }, recompress, move |_, _, cx| { rec_entity.update(cx, |v, cx| { v.recompress = !v.recompress; cx.notify(); }); })))
+            .child(Self::label(&crate::presentation::i18n::tr("Compression level", "مستوى الضغط")))
             .child(div().max_w(px(200.0)).child(level_input.clone()))
-            .child(div().flex().flex_row().gap_3().items_center().child(Self::label("Optimize images (JPEG, size-guarded)")).child(button("opt-images", if images { "On" } else { "Off" }, images, move |_, _, cx| { img_entity.update(cx, |v, cx| { v.images = !v.images; cx.notify(); }); })))
-            .when(images, |root| root.child(Self::label("JPEG quality")).child(div().max_w(px(200.0)).child(jpeg_input.clone())))
+            .child(div().flex().flex_row().gap_3().items_center().child(Self::label(&crate::presentation::i18n::tr("Optimize images (JPEG, size-guarded)", "تحسين الصور (JPEG بأمان الحجم)"))).child(button("opt-images", if images { crate::presentation::i18n::tr("On", "مفعّل") } else { crate::presentation::i18n::tr("Off", "معطّل") }, images, move |_, _, cx| { img_entity.update(cx, |v, cx| { v.images = !v.images; cx.notify(); }); })))
+            .when(images, |root| root.child(Self::label(&crate::presentation::i18n::tr("JPEG quality", "جودة JPEG"))).child(div().max_w(px(200.0)).child(jpeg_input.clone())))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(
                         "optimize-run",
-                        if running { "Optimizing…" } else { "Optimize PDF" },
+                        if running { crate::presentation::i18n::tr("Optimizing…", "جارٍ التحسين…") } else { crate::presentation::i18n::tr("Optimize PDF", "تحسين PDF") },
                         true,
                         move |_, _, cx| {
                             let level_text = level_input.read(cx).content().trim().to_string();
@@ -212,19 +212,19 @@ impl Render for OptimizeView {
                                 });
                             };
                             let Some(input) = picked.clone() else {
-                                fail("Choose a PDF file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose a PDF file first.", "اختر ملف PDF أولًا.").into());
                                 return;
                             };
                             let Some(output) = output.clone() else {
-                                fail("Choose an output file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose an output file first.", "اختر ملف إخراج أولًا.").into());
                                 return;
                             };
                             let Some(engine) = engine.clone() else {
                                 fail(AppError::QpdfNotFound.user_message());
                                 return;
                             };
-                            let level: Option<u8> = if level_text.is_empty() { None } else { match level_text.parse::<u8>() { Ok(n) if (1..=9).contains(&n) => Some(n), _ => { fail("Compression level must be 1-9 or blank.".into()); return; } } };
-                            let jpeg: Option<u8> = if jpeg_text.is_empty() { None } else { match jpeg_text.parse::<u8>() { Ok(n) if n <= 100 => Some(n), _ => { fail("JPEG quality must be 0-100 or blank.".into()); return; } } };
+                            let level: Option<u8> = if level_text.is_empty() { None } else { match level_text.parse::<u8>() { Ok(n) if (1..=9).contains(&n) => Some(n), _ => { fail(crate::presentation::i18n::tr("Compression level must be 1-9 or blank.", "مستوى الضغط يجب أن يكون 1-9 أو فارغًا.").into()); return; } } };
+                            let jpeg: Option<u8> = if jpeg_text.is_empty() { None } else { match jpeg_text.parse::<u8>() { Ok(n) if n <= 100 => Some(n), _ => { fail(crate::presentation::i18n::tr("JPEG quality must be 0-100 or blank.", "جودة JPEG يجب أن تكون 0-100 أو فارغة.").into()); return; } } };
                             let work = cx.background_executor().spawn(async move {
                                 optimize_pdf(engine.as_ref(), &input, &output, linearize, object_streams, recompress, level, images, jpeg)
                             });
@@ -242,7 +242,7 @@ impl Render for OptimizeView {
                                                     details: e.details().map(str::to_owned),
                                                 },
                                             };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });

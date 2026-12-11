@@ -40,8 +40,8 @@ impl OverlayView {
             overlay_picked: None,
             output: None,
             under: false,
-            from_input: cx.new(|cx| TextInput::new(cx, "All pages (e.g. 1-3)", false)),
-            to_input: cx.new(|cx| TextInput::new(cx, "Matching pages (e.g. 1-5)", false)),
+            from_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("All pages (e.g. 1-3)", "كل الصفحات (مثال 1-3)"), false)),
+            to_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("Matching pages (e.g. 1-5)", "صفحات مطابقة (مثال 1-5)"), false)),
             status: Status::Idle,
             task: None,
         }
@@ -61,14 +61,14 @@ impl OverlayView {
         panel = match &self.status {
             Status::Idle => panel.child(
                 div().text_color(rgb(Theme::text_muted()))
-                    .child("Place watermark/stamp pages over (or under) your document pages."),
+                    .child(crate::presentation::i18n::tr("Place watermark/stamp pages over (or under) your document pages.", "ضع صفحات العلامة المائية فوق (أو تحت) صفحات مستندك.")),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Applying…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Applying…", "جارٍ التطبيق…"))),
             Status::Done(report) => panel
-                .child(div().text_color(rgb(0x46a758)).child("Overlay complete"))
+                .child(div().text_color(rgb(0x46a758)).child(crate::presentation::i18n::tr("Overlay complete", "اكتمل الختم")))
                 .child(
                     div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
-                        .child(format!("{} → {}", if report.under { "Underlaid" } else { "Overlaid" }, report.output.display())),
+                        .child(format!("{} → {}", if report.under { crate::presentation::i18n::tr("Underlaid", "طُبع تحت") } else { crate::presentation::i18n::tr("Overlaid", "طُبع فوق") }, report.output.display())),
                 ),
             Status::Failed { message, details } => {
                 panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
@@ -106,7 +106,7 @@ impl Render for OverlayView {
             .gap_4()
             
                         .when(self.picked.is_none(), |col| {
-                col.child(drop_zone("dz-overlay", "Drop PDF file here", "or click here to browse", {
+                col.child(drop_zone("dz-overlay", crate::presentation::i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"), crate::presentation::i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"), {
                     let e = entity.clone();
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
@@ -116,9 +116,9 @@ impl Render for OverlayView {
                 }))
             })
             .child(file_row(
-                "Base PDF",
+                &crate::presentation::i18n::tr("Base PDF", "PDF الأساسي"),
                 self.picked.as_ref(),
-                "No file selected",
+                crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                         browse_entity.update(cx, |v, cx| {
@@ -131,24 +131,24 @@ impl Render for OverlayView {
             ))
             .child(
                 div().flex().flex_row().gap_3().items_center()
-                    .child(button("overlay-mode-over", "Over (on top)", !under, {
+                    .child(button("overlay-mode-over", crate::presentation::i18n::tr("Over (on top)", "فوق (في الأعلى)"), !under, {
                         let e = mode_entity.clone();
                         move |_, _, cx| e.update(cx, |v, cx| { v.under = false; cx.notify(); })
                     }))
-                    .child(button("overlay-mode-under", "Under (behind)", under, {
+                    .child(button("overlay-mode-under", crate::presentation::i18n::tr("Under (behind)", "تحت (في الخلف)"), under, {
                         let e = mode_entity.clone();
                         move |_, _, cx| e.update(cx, |v, cx| { v.under = true; cx.notify(); })
                     })),
             )
-            .child(Self::label("Stamp pages (blank = all)"))
+            .child(Self::label(&crate::presentation::i18n::tr("Stamp pages (blank = all)", "صفحات الختم (فارغ = الكل)")))
             .child(div().max_w(px(320.0)).child(from_input.clone()))
-            .child(Self::label("Base pages to stamp (blank = matching)"))
+            .child(Self::label(&crate::presentation::i18n::tr("Base pages to stamp (blank = matching)", "صفحات الأساس المراد الختم عليها (فارغ = مطابقة)")))
             .child(div().max_w(px(320.0)).child(to_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(
                         "overlay-run",
-                        if running { "Applying…" } else { "Apply Overlay" },
+                        if running { crate::presentation::i18n::tr("Applying…", "جارٍ التطبيق…") } else { crate::presentation::i18n::tr("Apply Overlay", "تطبيق الختم") },
                         true,
                         move |_, _, cx| {
                             let from_text = from_input.read(cx).content().trim().to_string();
@@ -160,15 +160,15 @@ impl Render for OverlayView {
                                 });
                             };
                             let Some(input) = picked.clone() else {
-                                fail("Choose the base PDF first.".into());
+                                fail(crate::presentation::i18n::tr("Choose the base PDF first.", "اختر PDF الأساسي أولًا.").into());
                                 return;
                             };
                             let Some(overlay) = overlay_picked.clone() else {
-                                fail("Choose the overlay/underlay PDF first.".into());
+                                fail(crate::presentation::i18n::tr("Choose the overlay/underlay PDF first.", "اختر PDF الختم أولًا.").into());
                                 return;
                             };
                             let Some(output) = output.clone() else {
-                                fail("Choose an output file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose an output file first.", "اختر ملف إخراج أولًا.").into());
                                 return;
                             };
                             let Some(engine) = engine.clone() else {
@@ -206,7 +206,7 @@ impl Render for OverlayView {
                                                     details: e.details().map(str::to_owned),
                                                 },
                                             };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });

@@ -477,6 +477,7 @@ impl ShellView {
             .flex()
             .flex_col()
             .gap_4()
+            .when(crate::presentation::i18n::is_ar(), |d| d.text_right())
             .child(div().text_2xl().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tool_title(self.tool)))
             .child(div().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tool_description(self.tool)))
             .child(div().h(px(1.0)).w_full().bg(rgb(Theme::border())));

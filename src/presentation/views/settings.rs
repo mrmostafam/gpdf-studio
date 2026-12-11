@@ -69,10 +69,13 @@ impl SettingsView {
     }
 
     fn row(label: &str, value: String) -> gpui_kit::Div {
-        div()
-            .flex()
-            .flex_row()
-            .gap_3()
+        let mut row = div().flex();
+        row = if crate::presentation::i18n::is_ar() {
+            row.flex_row_reverse()
+        } else {
+            row.flex_row()
+        };
+        row.gap_3()
             .py_1()
             .child(div().w(px(160.0)).text_color(rgb(Theme::text_muted())).child(label.to_string()))
             .child(div().text_color(rgb(Theme::text())).child(value))
@@ -116,7 +119,7 @@ impl Render for SettingsView {
                         let entity = entity.clone();
                         move |_, _, cx| entity.update(cx, |v, cx| { v.apply_prefs(Lang::En, Theme::is_dark()); cx.notify(); })
                     }))
-                    .child(button("lang-ar", "العربية", i18n::lang() == Lang::Ar, {
+                    .child(button("lang-ar", i18n::tr("Arabic", "العربية"), i18n::lang() == Lang::Ar, {
                         let entity = entity.clone();
                         move |_, _, cx| entity.update(cx, |v, cx| { v.apply_prefs(Lang::Ar, Theme::is_dark()); cx.notify(); })
                     })),

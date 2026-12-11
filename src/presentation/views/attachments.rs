@@ -43,10 +43,10 @@ impl AttachmentsView {
             picked: None,
             attach_file: None,
             output: None,
-            filename_input: cx.new(|cx| TextInput::new(cx, "Displayed name (blank = file name)", false)),
-            desc_input: cx.new(|cx| TextInput::new(cx, "Description (optional)", false)),
+            filename_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("Displayed name (blank = file name)", "الاسم المعروض (فارغ = اسم الملف)"), false)),
+            desc_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("Description (optional)", "الوصف (اختياري)"), false)),
             copy_source: None,
-            prefix_input: cx.new(|cx| TextInput::new(cx, "Key prefix (optional)", false)),
+            prefix_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("Key prefix (optional)", "بادئة المفتاح (اختياري)"), false)),
             entries: Vec::new(),
             status: Status::Idle,
             task: None,
@@ -102,7 +102,7 @@ impl AttachmentsView {
                                     Ok(()) => Status::Done(format!("Extracted to {}", dest.display())),
                                     Err(e) => Status::Failed { message: e.user_message(), details: e.details().map(str::to_owned) },
                                 };
-                                match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                 cx.notify();
                             });
@@ -116,8 +116,8 @@ impl AttachmentsView {
     fn status_panel(&self) -> gpui_kit::Div {
         let mut panel = Theme::panel();
         panel = match &self.status {
-            Status::Idle => panel.child(div().text_color(rgb(Theme::text_muted())).child("Pick a PDF and a file to embed, choose output, then click Add Attachment. Use List to see embedded files.")),
-            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Working…")),
+            Status::Idle => panel.child(div().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tr("Pick a PDF and a file to embed, choose output, then click Add Attachment. Use List to see embedded files.", "اختر PDF وملفًا للتضمين وملف إخراج ثم اضغط إضافة مرفق. استخدم العرض لرؤية المرفقات."))),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Working…", "جارٍ العمل…"))),
             Status::Done(msg) => panel.child(div().text_color(rgb(0x46a758)).child(msg.clone())),
             Status::Failed { message, details } => {
                 panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
@@ -171,7 +171,7 @@ impl Render for AttachmentsView {
             .gap_4()
             
                         .when(self.picked.is_none(), |col| {
-                col.child(drop_zone("dz-attachments", "Drop PDF file here", "or click here to browse", {
+                col.child(drop_zone("dz-attachments", crate::presentation::i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"), crate::presentation::i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"), {
                     let e = entity.clone();
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
@@ -181,9 +181,9 @@ impl Render for AttachmentsView {
                 }))
             })
             .child(file_row(
-                "PDF file",
+                &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
-                "No file selected",
+                crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                         browse_entity.update(cx, |v, cx| {
@@ -194,15 +194,15 @@ impl Render for AttachmentsView {
                     }
                 },
             ))
-            .child(Self::label("Displayed name (optional)"))
+            .child(Self::label(&crate::presentation::i18n::tr("Displayed name (optional)", "الاسم المعروض (اختياري)")))
             .child(div().max_w(px(320.0)).child(filename_input.clone()))
-            .child(Self::label("Description (optional)"))
+            .child(Self::label(&crate::presentation::i18n::tr("Description (optional)", "الوصف (اختياري)")))
             .child(div().max_w(px(320.0)).child(desc_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center()
                     .child(button(
                         "attach-add",
-                        if running { "Working…" } else { "Add Attachment" },
+                        if running { crate::presentation::i18n::tr("Working…", "جارٍ العمل…") } else { crate::presentation::i18n::tr("Add Attachment", "إضافة مرفق") },
                         true,
                         move |_, _, cx| {
                             let fname = filename_input.read(cx).content().trim().to_string();
@@ -214,15 +214,15 @@ impl Render for AttachmentsView {
                                 });
                             };
                             let Some(pdf) = picked_add.clone() else {
-                                fail("Choose a PDF file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose a PDF file first.", "اختر ملف PDF أولًا.").into());
                                 return;
                             };
                             let Some(file) = attach_file.clone() else {
-                                fail("Choose a file to embed first.".into());
+                                fail(crate::presentation::i18n::tr("Choose a file to embed first.", "اختر ملفًا للتضمين أولًا.").into());
                                 return;
                             };
                             let Some(output) = output.clone() else {
-                                fail("Choose an output PDF first.".into());
+                                fail(crate::presentation::i18n::tr("Choose an output PDF first.", "اختر PDF إخراج أولًا.").into());
                                 return;
                             };
                             let Some(engine) = engine_add.clone() else {
@@ -246,7 +246,7 @@ impl Render for AttachmentsView {
                                                 Ok(out) => Status::Done(format!("Attachment added → {}", out.display())),
                                                 Err(e) => Status::Failed { message: e.user_message(), details: e.details().map(str::to_owned) },
                                             };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });
@@ -258,7 +258,7 @@ impl Render for AttachmentsView {
                     ))
                     .child(button(
                         "attach-list",
-                        "List Attachments",
+                        crate::presentation::i18n::tr("List Attachments", "عرض المرفقات"),
                         false,
                         move |_, _, cx| {
                             let mut fail = |msg: String| {
@@ -268,7 +268,7 @@ impl Render for AttachmentsView {
                                 });
                             };
                             let Some(pdf) = picked_list.clone() else {
-                                fail("Choose a PDF file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose a PDF file first.", "اختر ملف PDF أولًا.").into());
                                 return;
                             };
                             let Some(engine) = engine_list.clone() else {
@@ -293,7 +293,7 @@ impl Render for AttachmentsView {
                                                 }
                                                 Err(e) => Status::Failed { message: e.user_message(), details: e.details().map(str::to_owned) },
                                             };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });
@@ -304,13 +304,13 @@ impl Render for AttachmentsView {
                         },
                     )),
             )
-            .child(Self::label("Copy attachments from another PDF"))
-            .child(Self::label("Key prefix (optional)"))
+            .child(Self::label(&crate::presentation::i18n::tr("Copy attachments from another PDF", "نسخ مرفقات من PDF آخر")))
+            .child(Self::label(&crate::presentation::i18n::tr("Key prefix (optional)", "بادئة المفتاح (اختياري)")))
             .child(div().max_w(px(320.0)).child(prefix_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(button(
                     "attach-copy",
-                    "Copy Attachments to Output",
+                    crate::presentation::i18n::tr("Copy Attachments to Output", "نسخ المرفقات إلى الإخراج"),
                     false,
                     move |_, _, cx| {
                         let prefix = prefix_input.read(cx).content().trim().to_string();
@@ -321,15 +321,15 @@ impl Render for AttachmentsView {
                             });
                         };
                         let Some(pdf) = picked_copy.clone() else {
-                            fail("Choose the destination PDF first.".into());
+                            fail(crate::presentation::i18n::tr("Choose the destination PDF first.", "اختر PDF الوجهة أولًا.").into());
                             return;
                         };
                         let Some(source) = copy_source.clone() else {
-                            fail("Choose a source PDF first.".into());
+                            fail(crate::presentation::i18n::tr("Choose a source PDF first.", "اختر PDF مصدرًا أولًا.").into());
                             return;
                         };
                         let Some(output) = output_copy.clone() else {
-                            fail("Choose an output PDF first.".into());
+                            fail(crate::presentation::i18n::tr("Choose an output PDF first.", "اختر PDF إخراج أولًا.").into());
                             return;
                         };
                         let Some(engine) = engine_copy.clone() else {
@@ -352,7 +352,7 @@ impl Render for AttachmentsView {
                                             Ok(out) => Status::Done(format!("Attachments copied → {}", out.display())),
                                             Err(e) => Status::Failed { message: e.user_message(), details: e.details().map(str::to_owned) },
                                         };
-                                        match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                        match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                         cx.notify();
                                     });

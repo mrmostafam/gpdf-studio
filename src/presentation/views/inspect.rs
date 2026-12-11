@@ -24,16 +24,16 @@ enum Mode {
 }
 
 impl Mode {
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            Self::Object => "Object",
-            Self::RawStream => "Raw stream",
-            Self::FilteredStream => "Filtered stream",
-            Self::Pages => "Pages",
-            Self::Xref => "Xref",
-            Self::Linearization => "Linearization",
-            Self::Encryption => "Encryption",
-            Self::Qdf => "QDF export",
+            Self::Object => crate::presentation::i18n::tr("Object", "كائن"),
+            Self::RawStream => crate::presentation::i18n::tr("Raw stream", "تدفق خام"),
+            Self::FilteredStream => crate::presentation::i18n::tr("Filtered stream", "تدفق مفلتر"),
+            Self::Pages => crate::presentation::i18n::tr("Pages", "الصفحات"),
+            Self::Xref => crate::presentation::i18n::tr("Xref", "جدول الإحالات"),
+            Self::Linearization => crate::presentation::i18n::tr("Linearization", "التهيئة للويب"),
+            Self::Encryption => crate::presentation::i18n::tr("Encryption", "التشفير"),
+            Self::Qdf => crate::presentation::i18n::tr("QDF export", "تصدير QDF"),
         }
     }
 
@@ -69,8 +69,8 @@ impl InspectView {
             engine,
             picked: None,
             output: None,
-            password_input: cx.new(|cx| TextInput::new(cx, "Only for encrypted PDFs", true)),
-            object_input: cx.new(|cx| TextInput::new(cx, "Object id, e.g. 3,0 or trailer", false)),
+            password_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("Only for encrypted PDFs", "للمشفّرات فقط"), true)),
+            object_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("Object id, e.g. 3,0 or trailer", "معرّف الكائن، مثال 3,0 أو trailer"), false)),
             mode: Mode::Pages,
             status: Status::Idle,
             task: None,
@@ -101,9 +101,9 @@ impl InspectView {
         panel = match &self.status {
             Status::Idle => panel.child(
                 div().text_color(rgb(Theme::text_muted()))
-                    .child("Pick a PDF, choose a query, and run it. Output appears below."),
+                    .child(crate::presentation::i18n::tr("Pick a PDF, choose a query, and run it. Output appears below.", "اختر PDF واستعلامًا ثم شغّله. النتيجة تظهر بالأسفل.")),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Running…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Running…", "جارٍ التشغيل…"))),
             Status::Done(text) => {
                 let mut lines = text.lines();
                 for line in lines.by_ref().take(MAX_LINES) {
@@ -164,7 +164,7 @@ impl Render for InspectView {
             .flex_col()
             .gap_4()
             .when(self.picked.is_none(), |col| {
-                col.child(drop_zone("dz-inspect", "Drop PDF file here", "or click here to browse", {
+                col.child(drop_zone("dz-inspect", crate::presentation::i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"), crate::presentation::i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"), {
                     let e = entity.clone();
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
@@ -174,9 +174,9 @@ impl Render for InspectView {
                 }))
             })
             .child(file_row(
-                "PDF file",
+                &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
-                "No file selected",
+                crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                         browse_entity.update(cx, |v, cx| {
@@ -187,21 +187,21 @@ impl Render for InspectView {
                     }
                 },
             ))
-            .child(Self::label("Password (only if encrypted)"))
+            .child(Self::label(&crate::presentation::i18n::tr("Password (only if encrypted)", "كلمة المرور (للمشفّرات فقط)")))
             .child(div().max_w(px(320.0)).child(password_input.clone()))
-            .child(Self::label("Inspection"))
+            .child(Self::label(&crate::presentation::i18n::tr("Inspection", "الفحص")))
             .child(mode_rows);
 
         if mode.needs_object() {
             root = root
-                .child(Self::label("Object id (e.g. 3,0 or trailer)"))
+                .child(Self::label(&crate::presentation::i18n::tr("Object id (e.g. 3,0 or trailer)", "معرّف الكائن (مثال 3,0 أو trailer)")))
                 .child(div().max_w(px(320.0)).child(object_input.clone()));
         }
         if mode == Mode::Qdf {
             root = root.child(file_row(
-                "QDF output file",
+                &crate::presentation::i18n::tr("QDF output file", "ملف إخراج QDF"),
                 self.output.as_ref(),
-                "No output chosen",
+                crate::presentation::i18n::tr("No output chosen", "لم يتم اختيار مخرج"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new()
                         .add_filter("QDF PDF", &["pdf"])
@@ -223,11 +223,11 @@ impl Render for InspectView {
                     button(
                         "inspect-run",
                         if running {
-                            "Running…"
+                            crate::presentation::i18n::tr("Running…", "جارٍ التشغيل…")
                         } else if mode == Mode::Qdf {
-                            "Export QDF"
+                            crate::presentation::i18n::tr("Export QDF", "تصدير QDF")
                         } else {
-                            "Run Inspection"
+                            crate::presentation::i18n::tr("Run Inspection", "تشغيل الفحص")
                         },
                         true,
                         move |_, _, cx| {
@@ -240,7 +240,7 @@ impl Render for InspectView {
                                 });
                             };
                             let Some(input) = picked.clone() else {
-                                fail("Choose a PDF file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose a PDF file first.", "اختر ملف PDF أولًا.").into());
                                 return;
                             };
                             let Some(engine) = engine.clone() else {
@@ -250,7 +250,7 @@ impl Render for InspectView {
                             let pw = if password.is_empty() { None } else { Some(password) };
                             let work = if mode == Mode::Qdf {
                                 let Some(output) = output.clone() else {
-                                    fail("Choose a QDF output file first.".into());
+                                    fail(crate::presentation::i18n::tr("Choose a QDF output file first.", "اختر ملف إخراج QDF أولًا.").into());
                                     return;
                                 };
                                 cx.background_executor().spawn(async move {
@@ -261,7 +261,7 @@ impl Render for InspectView {
                                 let kind = match mode {
                                     Mode::Object | Mode::RawStream | Mode::FilteredStream => {
                                         if object_id.is_empty() {
-                                            fail("Enter an object id such as 3,0 or trailer.".into());
+                                            fail(crate::presentation::i18n::tr("Enter an object id such as 3,0 or trailer.", "اكتب معرّف كائن مثل 3,0 أو trailer.").into());
                                             return;
                                         }
                                         match mode {
@@ -294,7 +294,7 @@ impl Render for InspectView {
                                                     details: e.details().map(str::to_owned),
                                                 },
                                             };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });

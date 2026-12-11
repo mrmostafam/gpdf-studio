@@ -34,7 +34,7 @@ impl OrganizeView {
             engine,
             picked: None,
             output: None,
-            range_input: cx.new(|cx| TextInput::new(cx, "e.g. 3,1-2,1 (order matters)", false)),
+            range_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("e.g. 3,1-2,1 (order matters)", "مثال: 3,1-2,1 (الترتيب مهم)"), false)),
             status: Status::Idle,
             task: None,
         }
@@ -54,13 +54,13 @@ impl OrganizeView {
         panel = match &self.status {
             Status::Idle => panel.child(
                 div().text_color(rgb(Theme::text_muted()))
-                    .child("List the pages to keep, in order. To remove page 4 of 10, enter 1-3,5-10."),
+                    .child(crate::presentation::i18n::tr("List the pages to keep, in order. To remove page 4 of 10, enter 1-3,5-10.", "اذكر الصفحات المراد الاحتفاظ بها بالترتيب. لحذف صفحة 4 من 10 اكتب 1-3,5-10.")),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Organizing…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Organizing…", "جارٍ التنظيم…"))),
             Status::Done(report) => {
                 let kept = report.pages_kept.map(|n| format!(" ({n} pages)")).unwrap_or_default();
                 panel
-                    .child(div().text_color(rgb(0x46a758)).child("Organize complete"))
+                    .child(div().text_color(rgb(0x46a758)).child(crate::presentation::i18n::tr("Organize complete", "اكتمل التنظيم")))
                     .child(
                         div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(format!("Saved to {}{}", report.output.display(), kept)),
@@ -97,7 +97,7 @@ impl Render for OrganizeView {
             .gap_4()
             
                         .when(self.picked.is_none(), |col| {
-                col.child(drop_zone("dz-organize", "Drop PDF file here", "or click here to browse", {
+                col.child(drop_zone("dz-organize", crate::presentation::i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"), crate::presentation::i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"), {
                     let e = entity.clone();
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
@@ -107,9 +107,9 @@ impl Render for OrganizeView {
                 }))
             })
             .child(file_row(
-                "PDF file",
+                &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
-                "No file selected",
+                crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                         browse_entity.update(cx, |v, cx| {
@@ -120,12 +120,12 @@ impl Render for OrganizeView {
                     }
                 },
             ))
-            .child(Self::label("Pages to keep, in order"))
+            .child(Self::label(&crate::presentation::i18n::tr("Pages to keep, in order", "الصفحات المحتفظ بها بالترتيب")))
             .child(div().max_w(px(320.0)).child(range_input.clone()))
             .child(file_row(
-                "Output file",
+                &crate::presentation::i18n::tr("Output file", "ملف الإخراج"),
                 self.output.as_ref(),
-                "No output chosen",
+                crate::presentation::i18n::tr("No output chosen", "لم يتم اختيار مخرج"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new()
                         .add_filter("PDF", &["pdf"])
@@ -143,7 +143,7 @@ impl Render for OrganizeView {
                 div().flex().flex_row().gap_3().items_center().child(
                     button(
                         "organize-run",
-                        if running { "Organizing…" } else { "Organize Pages" },
+                        if running { crate::presentation::i18n::tr("Organizing…", "جارٍ التنظيم…") } else { crate::presentation::i18n::tr("Organize Pages", "تنظيم الصفحات") },
                         true,
                         move |_, _, cx| {
                             let range_text = range_input.read(cx).content().trim().to_string();
@@ -154,11 +154,11 @@ impl Render for OrganizeView {
                                 });
                             };
                             let Some(input) = picked.clone() else {
-                                fail("Choose a PDF file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose a PDF file first.", "اختر ملف PDF أولًا.").into());
                                 return;
                             };
                             let Some(output) = output.clone() else {
-                                fail("Choose an output file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose an output file first.", "اختر ملف إخراج أولًا.").into());
                                 return;
                             };
                             let Some(engine) = engine.clone() else {
@@ -166,7 +166,7 @@ impl Render for OrganizeView {
                                 return;
                             };
                             if range_text.is_empty() {
-                                fail("Enter the pages to keep, e.g. 3,1-2.".into());
+                                fail(crate::presentation::i18n::tr("Enter the pages to keep, e.g. 3,1-2.", "اكتب الصفحات المراد الاحتفاظ بها، مثال 3,1-2.").into());
                                 return;
                             }
                             let pages = match PageRange::parse(&range_text) {
@@ -193,7 +193,7 @@ impl Render for OrganizeView {
                                                     details: e.details().map(str::to_owned),
                                                 },
                                             };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });

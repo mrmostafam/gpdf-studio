@@ -48,9 +48,9 @@ impl EncryptView {
             engine,
             picked: None,
             output: None,
-            user_input: cx.new(|cx| TextInput::new(cx, "Password to open the file", true)),
-            confirm_input: cx.new(|cx| TextInput::new(cx, "Repeat user password", true)),
-            owner_input: cx.new(|cx| TextInput::new(cx, "Password to change restrictions", true)),
+            user_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("Password to open the file", "كلمة مرور فتح الملف"), true)),
+            confirm_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("Repeat user password", "تأكيد كلمة المرور"), true)),
+            owner_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("Password to change restrictions", "كلمة مرور تغيير القيود"), true)),
             print: PrintLevel::Full,
             modify: ModifyLevel::All,
             extract: true,
@@ -62,7 +62,7 @@ impl EncryptView {
             cleartext_metadata: false,
             copy_mode: false,
             copy_source: None,
-            copy_pw_input: cx.new(|cx| TextInput::new(cx, "Source file password (if any)", true)),
+            copy_pw_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("Source file password (if any)", "كلمة مرور الملف المصدر (إن وُجدت)"), true)),
             status: Status::Idle,
             task: None,
         }
@@ -106,15 +106,15 @@ impl EncryptView {
         })
     }
 
-    fn allow_row(entity: Entity<Self>, id: &str, label: &str, value: bool, apply: fn(&mut Self, bool)) -> gpui_kit::Div {
+    fn allow_row(entity: Entity<Self>, id: &str, label: String, value: bool, apply: fn(&mut Self, bool)) -> gpui_kit::Div {
         div()
             .flex()
             .flex_row()
             .gap_3()
             .items_center()
-            .child(Self::label(label))
-            .child(Self::seg(entity.clone(), format!("{id}-allow"), "Allow".into(), value, move |v| apply(v, true)))
-            .child(Self::seg(entity, format!("{id}-deny"), "Disallow".into(), !value, move |v| apply(v, false)))
+            .child(Self::label(&label))
+            .child(Self::seg(entity.clone(), format!("{id}-allow"), crate::presentation::i18n::tr("Allow", "سماح").into(), value, move |v| apply(v, true)))
+            .child(Self::seg(entity, format!("{id}-deny"), crate::presentation::i18n::tr("Disallow", "منع").into(), !value, move |v| apply(v, false)))
     }
 
     fn status_panel(&self) -> gpui_kit::Div {
@@ -124,10 +124,10 @@ impl EncryptView {
                 div().text_color(rgb(Theme::text_muted()))
                     .child("Sets AES-256 encryption on a copy — the original is never modified."),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Encrypting…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Encrypting…", "جارٍ التشفير…"))),
             Status::Done(report) => {
                 panel = panel
-                    .child(div().text_color(rgb(0x46a758)).child("Encryption complete (AES-256)"))
+                    .child(div().text_color(rgb(0x46a758)).child(crate::presentation::i18n::tr("Encryption complete (AES-256)", "اكتمل التشفير (AES-256)")))
                     .child(
                         div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(format!("Saved to {}", report.output.display())),
@@ -173,11 +173,11 @@ impl Render for EncryptView {
         let running = matches!(self.status, Status::Running);
 
         let strength = if user_len == 0 {
-            div().text_sm().text_color(rgb(Theme::text_muted())).child("Leave empty to open without a password.")
+            div().text_sm().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tr("Leave empty to open without a password.", "اتركه فارغًا لفتح الملف بلا كلمة مرور."))
         } else if user_len < 8 {
-            div().text_sm().text_color(rgb(0xf5b83d)).child("Weak password — use at least 8 characters.")
+            div().text_sm().text_color(rgb(0xf5b83d)).child(crate::presentation::i18n::tr("Weak password — use at least 8 characters.", "كلمة مرور ضعيفة — استخدم 8 أحرف على الأقل."))
         } else {
-            div().text_sm().text_color(rgb(0x46a758)).child("Password length OK.")
+            div().text_sm().text_color(rgb(0x46a758)).child(crate::presentation::i18n::tr("Password length OK.", "طول كلمة المرور كافٍ."))
         };
 
         div()
@@ -186,7 +186,7 @@ impl Render for EncryptView {
             .gap_4()
             
             .when(self.picked.is_none(), |col| {
-                col.child(drop_zone("dz-encrypt", "Drop PDF file here", "or click here to browse", {
+                col.child(drop_zone("dz-encrypt", crate::presentation::i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"), crate::presentation::i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"), {
                     let e = entity.clone();
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
@@ -196,9 +196,9 @@ impl Render for EncryptView {
                 }))
             })
             .child(file_row(
-                "PDF file",
+                &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
-                "No file selected",
+                crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                         browse_entity.update(cx, |v, cx| {
@@ -209,40 +209,40 @@ impl Render for EncryptView {
                     }
                 },
             ))
-            .child(Self::label("User password (opens the file)"))
+            .child(Self::label(&crate::presentation::i18n::tr("User password (opens the file)", "كلمة مرور المستخدم (لفتح الملف)")))
             .child(div().max_w(px(320.0)).child(user_input.clone()))
             .child(div().max_w(px(320.0)).child(confirm_input.clone()))
             .child(strength)
-            .child(Self::label("Owner password (changes restrictions)"))
+            .child(Self::label(&crate::presentation::i18n::tr("Owner password (changes restrictions)", "كلمة مرور المالك (لتغيير القيود)")))
             .child(div().max_w(px(320.0)).child(owner_input.clone()))
-            .child(Self::label("Printing"))
+            .child(Self::label(&crate::presentation::i18n::tr("Printing", "الطباعة")))
             .child(
                 div().flex().flex_row().gap_3()
-                    .child(Self::seg(cx.entity(), "enc-print-none".into(), "Not allowed".into(), self.print == PrintLevel::None, |v| v.print = PrintLevel::None))
-                    .child(Self::seg(cx.entity(), "enc-print-low".into(), "Low quality".into(), self.print == PrintLevel::Low, |v| v.print = PrintLevel::Low))
-                    .child(Self::seg(cx.entity(), "enc-print-full".into(), "Full".into(), self.print == PrintLevel::Full, |v| v.print = PrintLevel::Full)),
+                    .child(Self::seg(cx.entity(), "enc-print-none".into(), crate::presentation::i18n::tr("Not allowed", "غير مسموح").into(), self.print == PrintLevel::None, |v| v.print = PrintLevel::None))
+                    .child(Self::seg(cx.entity(), "enc-print-low".into(), crate::presentation::i18n::tr("Low quality", "جودة منخفضة").into(), self.print == PrintLevel::Low, |v| v.print = PrintLevel::Low))
+                    .child(Self::seg(cx.entity(), "enc-print-full".into(), crate::presentation::i18n::tr("Full", "كاملة").into(), self.print == PrintLevel::Full, |v| v.print = PrintLevel::Full)),
             )
-            .child(Self::label("Editing"))
+            .child(Self::label(&crate::presentation::i18n::tr("Editing", "التحرير")))
             .child(
                 div().flex().flex_row().gap_3()
-                    .child(Self::seg(cx.entity(), "enc-mod-none".into(), "Not allowed".into(), self.modify == ModifyLevel::None, |v| v.modify = ModifyLevel::None))
-                    .child(Self::seg(cx.entity(), "enc-mod-form".into(), "Fill forms".into(), self.modify == ModifyLevel::Form, |v| v.modify = ModifyLevel::Form))
-                    .child(Self::seg(cx.entity(), "enc-mod-all".into(), "Full editing".into(), self.modify == ModifyLevel::All, |v| v.modify = ModifyLevel::All)),
+                    .child(Self::seg(cx.entity(), "enc-mod-none".into(), crate::presentation::i18n::tr("Not allowed", "غير مسموح").into(), self.modify == ModifyLevel::None, |v| v.modify = ModifyLevel::None))
+                    .child(Self::seg(cx.entity(), "enc-mod-form".into(), crate::presentation::i18n::tr("Fill forms", "ملء النماذج").into(), self.modify == ModifyLevel::Form, |v| v.modify = ModifyLevel::Form))
+                    .child(Self::seg(cx.entity(), "enc-mod-all".into(), crate::presentation::i18n::tr("Full editing", "تحرير كامل").into(), self.modify == ModifyLevel::All, |v| v.modify = ModifyLevel::All)),
             )
-            .child(Self::allow_row(cx.entity(), "enc-extract", "Copy text / extract content", self.extract, |v, b| v.extract = b))
-            .child(Self::allow_row(cx.entity(), "enc-annotate", "Add / edit annotations", self.annotate, |v, b| v.annotate = b))
-            .child(Self::allow_row(cx.entity(), "enc-form", "Fill form fields", self.form, |v, b| v.form = b))
-            .child(Self::allow_row(cx.entity(), "enc-accessibility", "Accessibility extraction", self.accessibility, |v, b| v.accessibility = b))
-            .child(Self::allow_row(cx.entity(), "enc-assemble", "Assemble document", self.assemble, |v, b| v.assemble = b))
-            .child(Self::allow_row(cx.entity(), "enc-modother", "Other modifications", self.modify_other, |v, b| v.modify_other = b))
-            .child(Self::allow_row(cx.entity(), "enc-cleartext", "Leave metadata unencrypted", self.cleartext_metadata, |v, b| v.cleartext_metadata = b))
-            .child(div().flex().flex_row().gap_3().items_center().child(button("enc-copymode", if self.copy_mode { "Copy encryption from file: On" } else { "Copy encryption from file: Off" }, self.copy_mode, { let e = cx.entity(); move |_, _, cx| e.update(cx, |v, cx| { v.copy_mode = !v.copy_mode; cx.notify(); }) })))
-            .when(self.copy_mode, |root| root.child(file_row("Source PDF (copy encryption from)", self.copy_source.as_ref(), "No source chosen", move |_, _, cx| { if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() { src_entity.update(cx, |v, cx| { v.copy_source = Some(p); cx.notify(); }); } })).child(div().max_w(px(320.0)).child(copy_pw_input.clone())))
+            .child(Self::allow_row(cx.entity(), "enc-extract", crate::presentation::i18n::tr("Copy text / extract content", "نسخ النص / الاستخراج"), self.extract, |v, b| v.extract = b))
+            .child(Self::allow_row(cx.entity(), "enc-annotate", crate::presentation::i18n::tr("Add / edit annotations", "التعليقات التوضيحية"), self.annotate, |v, b| v.annotate = b))
+            .child(Self::allow_row(cx.entity(), "enc-form", crate::presentation::i18n::tr("Fill form fields", "ملء حقول النماذج"), self.form, |v, b| v.form = b))
+            .child(Self::allow_row(cx.entity(), "enc-accessibility", crate::presentation::i18n::tr("Accessibility extraction", "استخراج إمكانية الوصول"), self.accessibility, |v, b| v.accessibility = b))
+            .child(Self::allow_row(cx.entity(), "enc-assemble", crate::presentation::i18n::tr("Assemble document", "تجميع المستند"), self.assemble, |v, b| v.assemble = b))
+            .child(Self::allow_row(cx.entity(), "enc-modother", crate::presentation::i18n::tr("Other modifications", "تعديلات أخرى"), self.modify_other, |v, b| v.modify_other = b))
+            .child(Self::allow_row(cx.entity(), "enc-cleartext", crate::presentation::i18n::tr("Leave metadata unencrypted", "ترك البيانات الوصفية غير مشفرة"), self.cleartext_metadata, |v, b| v.cleartext_metadata = b))
+            .child(div().flex().flex_row().gap_3().items_center().child(button("enc-copymode", if self.copy_mode { crate::presentation::i18n::tr("Copy encryption from file: On", "نسخ التشفير من ملف: مفعّل") } else { crate::presentation::i18n::tr("Copy encryption from file: Off", "نسخ التشفير من ملف: معطّل") }, self.copy_mode, { let e = cx.entity(); move |_, _, cx| e.update(cx, |v, cx| { v.copy_mode = !v.copy_mode; cx.notify(); }) })))
+            .when(self.copy_mode, |root| root.child(file_row(&crate::presentation::i18n::tr("Source PDF (copy encryption from)", "PDF المصدر (نسخ التشفير منه)"), self.copy_source.as_ref(), crate::presentation::i18n::tr("No source chosen", "لم يتم اختيار مصدر"), move |_, _, cx| { if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() { src_entity.update(cx, |v, cx| { v.copy_source = Some(p); cx.notify(); }); } })).child(div().max_w(px(320.0)).child(copy_pw_input.clone())))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(
                         "encrypt-run",
-                        if running { "Encrypting…" } else { "Encrypt PDF" },
+                        if running { crate::presentation::i18n::tr("Encrypting…", "جارٍ التشفير…") } else { crate::presentation::i18n::tr("Encrypt PDF", "تشفير PDF") },
                         true,
                         move |_, _, cx| {
                             let user_pw = user_input.read(cx).content().to_string();
@@ -256,11 +256,11 @@ impl Render for EncryptView {
                                 });
                             };
                             let Some(input) = picked.clone() else {
-                                fail("Choose a PDF file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose a PDF file first.", "اختر ملف PDF أولًا.").into());
                                 return;
                             };
                             let Some(output) = output.clone() else {
-                                fail("Choose an output file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose an output file first.", "اختر ملف إخراج أولًا.").into());
                                 return;
                             };
                             let Some(engine) = engine.clone() else {
@@ -268,7 +268,7 @@ impl Render for EncryptView {
                                 return;
                             };
                             if user_pw != confirm {
-                                fail("User passwords do not match. Type the same password twice.".into());
+                                fail(crate::presentation::i18n::tr("User passwords do not match. Type the same password twice.", "كلمتا المرور غير متطابقتين. اكتبهما مرة أخرى.").into());
                                 return;
                             }
                             if copy_mode && copy_source.is_none() {
@@ -294,7 +294,7 @@ impl Render for EncryptView {
                                                     details: e.details().map(str::to_owned),
                                                 },
                                             };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });

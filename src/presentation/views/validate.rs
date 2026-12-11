@@ -41,9 +41,9 @@ impl ValidateView {
         let mut panel = Theme::panel();
         panel = match &self.status {
             Status::Idle => panel.child(
-                div().text_color(rgb(Theme::text_muted())).child("Choose a PDF file, then click Validate."),
+                div().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tr("Choose a PDF file, then click Validate.", "اختر ملف PDF ثم اضغط تحقق.")),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Validating…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Validating…", "جارٍ التحقق…"))),
             Status::Done(report) => {
                 let (color, heading) = match report.status {
                     ValidationStatus::Clean => (0x46a758, ValidationStatus::Clean.label()),
@@ -92,7 +92,7 @@ impl Render for ValidateView {
             .gap_4()
             
                         .when(self.picked.is_none(), |col| {
-                col.child(drop_zone("dz-validate", "Drop PDF file here", "or click here to browse", {
+                col.child(drop_zone("dz-validate", crate::presentation::i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"), crate::presentation::i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"), {
                     let e = browse_entity.clone();
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
@@ -102,9 +102,9 @@ impl Render for ValidateView {
                 }))
             })
             .child(file_row(
-                "PDF file",
+                &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
-                "No file selected",
+                crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                         browse_entity.update(cx, |v, cx| {
@@ -119,13 +119,13 @@ impl Render for ValidateView {
                 div().flex().flex_row().gap_3().items_center().child(
                     button(
                         "validate",
-                        if running { "Validating…" } else { "Validate PDF" },
+                        if running { crate::presentation::i18n::tr("Validating…", "جارٍ التحقق…") } else { crate::presentation::i18n::tr("Validate PDF", "التحقق من PDF") },
                         true,
                         move |_, _, cx| {
                             let Some(path) = picked.clone() else {
                                 entity.update(cx, |v, cx| {
                                     v.status = Status::Failed {
-                                        message: "Choose a PDF file first.".into(),
+                                        message: crate::presentation::i18n::tr("Choose a PDF file first.", "اختر ملف PDF أولًا.").into(),
                                         details: None,
                                     };
                                     cx.notify();
@@ -159,7 +159,7 @@ impl Render for ValidateView {
                                                     details: e.details().map(str::to_owned),
                                                 },
                                             };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });

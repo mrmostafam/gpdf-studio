@@ -38,7 +38,7 @@ impl RotateView {
             output: None,
             angle: 90,
             clockwise: true,
-            range_input: cx.new(|cx| TextInput::new(cx, "All pages (e.g. 1-3,5)", false)),
+            range_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("All pages (e.g. 1-3,5)", "كل الصفحات (مثال 1-3,5)"), false)),
             status: Status::Idle,
             task: None,
         }
@@ -67,13 +67,13 @@ impl RotateView {
         panel = match &self.status {
             Status::Idle => panel.child(
                 div().text_color(rgb(Theme::text_muted()))
-                    .child("Choose a PDF and output file, then click Rotate. The original is never modified."),
+                    .child(crate::presentation::i18n::tr("Choose a PDF and output file, then click Rotate. The original is never modified.", "اختر PDF وملف إخراج ثم اضغط تدوير. الأصل لا يتغير أبدًا.")),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Rotating…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Rotating…", "جارٍ التدوير…"))),
             Status::Done(report) => {
                 let pages = report.page_count.map(|n| format!(" ({n} pages)")).unwrap_or_default();
                 panel
-                    .child(div().text_color(rgb(0x46a758)).child("Rotation complete"))
+                    .child(div().text_color(rgb(0x46a758)).child(crate::presentation::i18n::tr("Rotation complete", "اكتمل التدوير")))
                     .child(
                         div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(format!("Rotated by {}° → {}{}", report.degrees, report.output.display(), pages)),
@@ -112,7 +112,7 @@ impl Render for RotateView {
             .gap_4()
             
                         .when(self.picked.is_none(), |col| {
-                col.child(drop_zone("dz-rotate", "Drop PDF file here", "or click here to browse", {
+                col.child(drop_zone("dz-rotate", crate::presentation::i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"), crate::presentation::i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"), {
                     let e = entity.clone();
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
@@ -122,9 +122,9 @@ impl Render for RotateView {
                 }))
             })
             .child(file_row(
-                "PDF file",
+                &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
-                "No file selected",
+                crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                         browse_entity.update(cx, |v, cx| {
@@ -135,7 +135,7 @@ impl Render for RotateView {
                     }
                 },
             ))
-            .child(Self::label("Rotation angle"))
+            .child(Self::label(&crate::presentation::i18n::tr("Rotation angle", "زاوية التدوير")))
             .child(
                 div().flex().flex_row().gap_3().items_center()
                     .child(Self::angle_button(cx.entity(), 90, self.angle))
@@ -144,7 +144,7 @@ impl Render for RotateView {
                     .child(
                         button(
                             "rot-direction",
-                            if self.clockwise { "Clockwise" } else { "Counter-clockwise" },
+                            if self.clockwise { crate::presentation::i18n::tr("Clockwise", "مع عقارب الساعة") } else { crate::presentation::i18n::tr("Counter-clockwise", "عكس عقارب الساعة") },
                             false,
                             move |_, _, cx| {
                                 dir_entity.update(cx, |v, cx| {
@@ -156,13 +156,13 @@ impl Render for RotateView {
                     )
                     .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(format!("= {degrees:+}°"))),
             )
-            .child(Self::label("Pages to rotate (blank = all pages)"))
+            .child(Self::label(&crate::presentation::i18n::tr("Pages to rotate (blank = all pages)", "الصفحات المراد تدويرها (فارغ = كل الصفحات)")))
             .child(div().max_w(px(320.0)).child(range_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(
                         "rotate-run",
-                        if running { "Rotating…" } else { "Rotate PDF" },
+                        if running { crate::presentation::i18n::tr("Rotating…", "جارٍ التدوير…") } else { crate::presentation::i18n::tr("Rotate PDF", "تدوير PDF") },
                         true,
                         move |_, _, cx| {
                             let range_text = range_input.read(cx).content().trim().to_string();
@@ -173,11 +173,11 @@ impl Render for RotateView {
                                 });
                             };
                             let Some(input) = picked.clone() else {
-                                fail("Choose a PDF file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose a PDF file first.", "اختر ملف PDF أولًا.").into());
                                 return;
                             };
                             let Some(output) = output.clone() else {
-                                fail("Choose an output file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose an output file first.", "اختر ملف إخراج أولًا.").into());
                                 return;
                             };
                             let Some(engine) = engine.clone() else {
@@ -208,7 +208,7 @@ impl Render for RotateView {
                                                     details: e.details().map(str::to_owned),
                                                 },
                                             };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });

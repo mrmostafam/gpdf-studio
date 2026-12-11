@@ -8,8 +8,8 @@ use crate::presentation::theme::Theme;
 /// centrally by the shell (see `ShellView::drop_handler`).
 pub fn drop_zone(
     id: &str,
-    label: &str,
-    sublabel: &str,
+    label: String,
+    sublabel: String,
     on_click: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     div()
@@ -32,6 +32,6 @@ pub fn drop_zone(
                 .size(px(28.0))
                 .text_color(rgb(Theme::accent())),
         )
-        .child(div().mt_1().text_color(rgb(Theme::text())).child(label.to_string()))
-        .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(sublabel.to_string()))
+        .child(div().mt_1().text_color(rgb(Theme::text())).child(label))
+        .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(sublabel))
 }

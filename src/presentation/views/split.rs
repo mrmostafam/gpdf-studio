@@ -63,9 +63,9 @@ impl SplitView {
         panel = match &self.status {
             Status::Idle => panel.child(
                 div().text_color(rgb(Theme::text_muted()))
-                    .child("Choose a PDF, an output folder, then click Split."),
+                    .child(crate::presentation::i18n::tr("Choose a PDF, an output folder, then click Split.", "اختر PDF ومجلد إخراج ثم اضغط تقسيم.")),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Splitting…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Splitting…", "جارٍ التقسيم…"))),
             Status::Done(report) => {
                 let pages = report.input_pages.map(|n| format!(" ({n} pages)")).unwrap_or_default();
                 panel = panel
@@ -123,7 +123,7 @@ impl Render for SplitView {
             .gap_4()
             
                         .when(self.picked.is_none(), |col| {
-                col.child(drop_zone("dz-split", "Drop PDF file here", "or click here to browse", {
+                col.child(drop_zone("dz-split", crate::presentation::i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"), crate::presentation::i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"), {
                     let e = browse_entity.clone();
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
@@ -133,9 +133,9 @@ impl Render for SplitView {
                 }))
             })
             .child(file_row(
-                "PDF file",
+                &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
-                "No file selected",
+                crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                         browse_entity.update(cx, |v, cx| {
@@ -146,12 +146,12 @@ impl Render for SplitView {
                     }
                 },
             ))
-            .child(Self::label("Split mode"))
+            .child(Self::label(&crate::presentation::i18n::tr("Split mode", "وضع التقسيم")))
             .child(
                 div().flex().flex_row().gap_3()
                     .child(button(
                         "split-mode-each",
-                        "Every page",
+                        crate::presentation::i18n::tr("Every page", "كل صفحة"),
                         mode == Mode::EachPage,
                         move |_, _, cx| {
                             mode_each.update(cx, |v, cx| {
@@ -162,7 +162,7 @@ impl Render for SplitView {
                     ))
                     .child(button(
                         "split-mode-grouped",
-                        "Grouped pages",
+                        crate::presentation::i18n::tr("Grouped pages", "صفحات مجمعة"),
                         mode == Mode::Grouped,
                         move |_, _, cx| {
                             mode_grouped.update(cx, |v, cx| {
@@ -175,12 +175,12 @@ impl Render for SplitView {
 
         if mode == Mode::Grouped {
             root = root
-                .child(Self::label("Pages per file"))
+                .child(Self::label(&crate::presentation::i18n::tr("Pages per file", "صفحات لكل ملف")))
                 .child(div().max_w(px(160.0)).child(per_file_input.clone()));
         }
 
         root = root
-            .child(Self::label("Output folder"))
+            .child(Self::label(&crate::presentation::i18n::tr("Output folder", "مجلد الإخراج")))
             .child(
                 div().flex().flex_row().gap_3().items_center()
                     .child(button("split-outdir", "Choose Folder…", false, move |_, _, cx| {
@@ -193,16 +193,16 @@ impl Render for SplitView {
                     }))
                     .child(
                         div().text_color(rgb(Theme::text_muted()))
-                            .child(output_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "No folder chosen".into())),
+                            .child(output_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| crate::presentation::i18n::tr("No folder chosen", "لم يتم اختيار مجلد").into())),
                     ),
             )
-            .child(Self::label("File name pattern (%d = page number)"))
+            .child(Self::label(&crate::presentation::i18n::tr("File name pattern (%d = page number)", "نمط اسم الملف (%d = رقم الصفحة)")))
             .child(div().max_w(px(320.0)).child(template_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(
                         "split-run",
-                        if running { "Splitting…" } else { "Split PDF" },
+                        if running { crate::presentation::i18n::tr("Splitting…", "جارٍ التقسيم…") } else { crate::presentation::i18n::tr("Split PDF", "تقسيم PDF") },
                         true,
                         move |_, _, cx| {
                             let per_file_text = per_file_input.read(cx).content().trim().to_string();
@@ -214,7 +214,7 @@ impl Render for SplitView {
                                 });
                             };
                             let Some(input) = picked.clone() else {
-                                fail("Choose a PDF file first.".into());
+                                fail(crate::presentation::i18n::tr("Choose a PDF file first.", "اختر ملف PDF أولًا.").into());
                                 return;
                             };
                             let Some(dir) = output_dir.clone() else {
@@ -231,7 +231,7 @@ impl Render for SplitView {
                                     match per_file_text.parse::<u32>() {
                                         Ok(n) if n >= 1 => n,
                                         _ => {
-                                            fail("Pages per file must be a whole number of at least 1.".into());
+                                            fail(crate::presentation::i18n::tr("Pages per file must be a whole number of at least 1.", "عدد الصفحات لكل ملف يجب أن يكون 1 على الأقل.").into());
                                             return;
                                         }
                                     }
@@ -239,7 +239,7 @@ impl Render for SplitView {
                             };
                             let template = template_text;
                             if template.is_empty() {
-                                fail("Enter a file name pattern such as page-%d.pdf.".into());
+                                fail(crate::presentation::i18n::tr("Enter a file name pattern such as page-%d.pdf.", "اكتب نمط اسم مثل page-%d.pdf.").into());
                                 return;
                             }
                             let work = cx.background_executor().spawn(async move {
@@ -259,7 +259,7 @@ impl Render for SplitView {
                                                     details: e.details().map(str::to_owned),
                                                 },
                                             };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });

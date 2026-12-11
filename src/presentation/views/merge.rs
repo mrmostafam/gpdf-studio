@@ -94,7 +94,7 @@ impl MergeView {
                     .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(dir)),
             )
             .when(!first, |r| {
-                r.child(button(format!("up-{index}"), "Up", false, move |_, _, cx| {
+                r.child(button(format!("up-{index}"), crate::presentation::i18n::tr("Up", "لأعلى"), false, move |_, _, cx| {
                     up_entity.update(cx, |v, cx| {
                         v.files.swap(index - 1, index);
                         cx.notify();
@@ -102,14 +102,14 @@ impl MergeView {
                 }))
             })
             .when(!last, |r| {
-                r.child(button(format!("down-{index}"), "Down", false, move |_, _, cx| {
+                r.child(button(format!("down-{index}"), crate::presentation::i18n::tr("Down", "لأسفل"), false, move |_, _, cx| {
                     down_entity.update(cx, |v, cx| {
                         v.files.swap(index, index + 1);
                         cx.notify();
                     });
                 }))
             })
-            .child(button(format!("rm-{index}"), "Remove", false, move |_, _, cx| {
+            .child(button(format!("rm-{index}"), crate::presentation::i18n::tr("Remove", "إزالة"), false, move |_, _, cx| {
                 rm_entity.update(cx, |v, cx| {
                     v.files.remove(index);
                     cx.notify();
@@ -122,13 +122,13 @@ impl MergeView {
         panel = match &self.status {
             Status::Idle => panel.child(
                 div().text_color(rgb(Theme::text_muted()))
-                    .child("Drag PDFs here or click Add PDFs, choose an output file, then click Merge."),
+                    .child(crate::presentation::i18n::tr("Drag PDFs here or click Add PDFs, choose an output file, then click Merge.", "اسحب PDFs هنا أو اضغط إضافة، اختر ملف إخراج، ثم اضغط دمج.")),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Merging…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Merging…", "جارٍ الدمج…"))),
             Status::Done(report) => {
                 let pages = report.pages.map(|n| format!(" — {n} pages")).unwrap_or_default();
                 panel
-                    .child(div().text_color(rgb(0x46a758)).child("Merge complete"))
+                    .child(div().text_color(rgb(0x46a758)).child(crate::presentation::i18n::tr("Merge complete", "اكتمل الدمج")))
                     .child(
                         div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(format!(
@@ -179,7 +179,7 @@ impl Render for MergeView {
             
             .child(
                 div().flex().flex_row().gap_3().items_center()
-                    .child(button("merge-add", "Add PDFs…", false, move |_, _, cx| {
+                    .child(button("merge-add", crate::presentation::i18n::tr("Add PDFs…", "إضافة PDFs…"), false, move |_, _, cx| {
                         if let Some(picked) = rfd::FileDialog::new()
                             .add_filter("PDF", &["pdf"])
                             .pick_files()
@@ -230,8 +230,8 @@ impl Render for MergeView {
                                 .size(px(28.0))
                                 .text_color(rgb(Theme::accent())),
                         )
-                        .child(div().mt_1().text_color(rgb(Theme::text())).child("Drop PDF files here"))
-                        .child(div().text_sm().text_color(rgb(Theme::text_muted())).child("or click here to add PDFs")),
+                        .child(div().mt_1().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Drop PDF files here", "أسقط ملفات PDF هنا")))
+                        .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tr("or click here to add PDFs", "أو اضغط هنا لإضافة PDFs"))),
                 )
             })
             .children(rows)
@@ -251,14 +251,14 @@ impl Render for MergeView {
                     }))
                     .child(
                         div().text_color(rgb(Theme::text_muted()))
-                            .child(output.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "No output chosen".into())),
+                            .child(output.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| crate::presentation::i18n::tr("No output chosen", "لم يتم اختيار مخرج").into())),
                     ),
             )
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(
                         "merge-run",
-                        if running { "Merging…" } else { "Merge PDFs" },
+                        if running { crate::presentation::i18n::tr("Merging…", "جارٍ الدمج…") } else { crate::presentation::i18n::tr("Merge PDFs", "دمج PDFs") },
                         true,
                         move |_, _, cx| {
                             let fail = |entity: &Entity<Self>, cx: &mut gpui_kit::App, msg: String, details: Option<String>| {
@@ -268,11 +268,11 @@ impl Render for MergeView {
                                 });
                             };
                             if files.len() < 2 {
-                                fail(&entity, cx, "Choose at least two PDF files to merge.".into(), None);
+                                fail(&entity, cx, crate::presentation::i18n::tr("Choose at least two PDF files to merge.", "اختر ملفين PDF على الأقل للدمج.").into(), None);
                                 return;
                             }
                             let Some(output) = output.clone() else {
-                                fail(&entity, cx, "Choose an output file first.".into(), None);
+                                fail(&entity, cx, crate::presentation::i18n::tr("Choose an output file first.", "اختر ملف إخراج أولًا.").into(), None);
                                 return;
                             };
                             let Some(engine) = engine.clone() else {
@@ -298,7 +298,7 @@ impl Render for MergeView {
                                                     details: e.details().map(str::to_owned),
                                                 },
                                             };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });

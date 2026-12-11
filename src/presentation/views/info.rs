@@ -33,7 +33,7 @@ impl InfoView {
         Self {
             engine,
             picked: None,
-            password_input: cx.new(|cx| TextInput::new(cx, "Only needed for encrypted PDFs", true)),
+            password_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("Only needed for encrypted PDFs", "مطلوب فقط للملفات المشفرة"), true)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -46,10 +46,13 @@ impl InfoView {
     }
 
     fn row(label: &str, value: String) -> gpui_kit::Div {
-        div()
-            .flex()
-            .flex_row()
-            .gap_3()
+        let mut row = div().flex();
+        row = if crate::presentation::i18n::is_ar() {
+            row.flex_row_reverse()
+        } else {
+            row.flex_row()
+        };
+        row.gap_3()
             .py_1()
             .child(div().w(px(160.0)).text_color(rgb(Theme::text_muted())).child(label.to_string()))
             .child(div().text_color(rgb(Theme::text())).child(value))
@@ -69,28 +72,28 @@ impl InfoView {
         let mut panel = Theme::panel();
         panel = match &self.status {
             Status::Idle => panel.child(
-                div().text_color(rgb(Theme::text_muted())).child("Choose a PDF file, then click Inspect."),
+                div().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tr("Choose a PDF file, then click Inspect.", "اختر ملف PDF ثم اضغط فحص.")),
             ),
             Status::Running => panel.child(
-                div().text_color(rgb(Theme::text())).child("Inspecting…"),
+                div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Inspecting…", "جارٍ الفحص…")),
             ),
             Status::Done(info) => {
                 let yn = |b: Option<bool>| match b {
-                    Some(true) => "Yes",
-                    Some(false) => "No",
-                    None => "Unknown",
+                    Some(true) => crate::presentation::i18n::tr("Yes", "نعم"),
+                    Some(false) => crate::presentation::i18n::tr("No", "لا"),
+                    None => crate::presentation::i18n::tr("Unknown", "غير معروف"),
                 };
                 panel = panel
-                    .child(Self::row("Pages", info.page_count.map(|n| n.to_string()).unwrap_or_else(|| "—".into())))
-                    .child(Self::row("PDF version", info.pdf_version.clone().unwrap_or_else(|| "—".into())))
-                    .child(Self::row("Encrypted", if info.encrypted { "Yes" } else { "No" }.into()))
-                    .when(info.capabilities.is_some(), |p| p.child(Self::row("Permissions", info.capabilities.clone().unwrap())))
-                    .child(Self::row("Linearized", yn(info.linearized).into()))
-                    .child(Self::row("File size", info.file_size.map(Self::format_size).unwrap_or_else(|| "—".into())));
+                    .child(Self::row(&crate::presentation::i18n::tr("Pages", "الصفحات"), info.page_count.map(|n| n.to_string()).unwrap_or_else(|| "—".into())))
+                    .child(Self::row(&crate::presentation::i18n::tr("PDF version", "إصدار PDF"), info.pdf_version.clone().unwrap_or_else(|| "—".into())))
+                    .child(Self::row(&crate::presentation::i18n::tr("Encrypted", "مشفر"), if info.encrypted { crate::presentation::i18n::tr("Yes", "نعم") } else { crate::presentation::i18n::tr("No", "لا") }.into()))
+                    .when(info.capabilities.is_some(), |p| p.child(Self::row(&crate::presentation::i18n::tr("Permissions", "الأذونات"), info.capabilities.clone().unwrap())))
+                    .child(Self::row(&crate::presentation::i18n::tr("Linearized", "مُهيأ للويب"), yn(info.linearized).into()))
+                    .child(Self::row(&crate::presentation::i18n::tr("File size", "حجم الملف"), info.file_size.map(Self::format_size).unwrap_or_else(|| "—".into())));
                 if info.encrypted && info.page_count.is_none() {
                     panel = panel.child(
                         div().mt_2().text_color(rgb(Theme::text_muted()))
-                            .child("This file is password-protected; enter its password above and inspect again."),
+                            .child(crate::presentation::i18n::tr("This file is password-protected; enter its password above and inspect again.", "هذا الملف محمي بكلمة مرور؛ اكتبها بالأعلى وافحص مرة أخرى.")),
                     );
                 }
                 panel
@@ -110,7 +113,7 @@ impl InfoView {
                                         cx.notify();
                                     });
                                 })
-                                .child(if show { "Hide details" } else { "Show details" }),
+                                .child(if show { crate::presentation::i18n::tr("Hide details", "إخفاء التفاصيل") } else { crate::presentation::i18n::tr("Show details", "إظهار التفاصيل") }),
                         )
                         .when(show, |p| p.child(div().mt_2().text_sm().text_color(rgb(Theme::text_muted())).child(d.clone())));
                 }
@@ -136,7 +139,7 @@ impl Render for InfoView {
             .gap_4()
             
                         .when(self.picked.is_none(), |col| {
-                col.child(drop_zone("dz-info", "Drop PDF file here", "or click here to browse", {
+                col.child(drop_zone("dz-info", crate::presentation::i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"), crate::presentation::i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"), {
                     let e = browse_entity.clone();
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
@@ -146,9 +149,9 @@ impl Render for InfoView {
                 }))
             })
             .child(file_row(
-                "PDF file",
+                &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
-                "No file selected",
+                crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                         browse_entity.update(cx, |v, cx| {
@@ -159,20 +162,20 @@ impl Render for InfoView {
                     }
                 },
             ))
-            .child(div().text_sm().text_color(rgb(Theme::text_muted())).child("Password (only if the PDF is encrypted)"))
+            .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tr("Password (only if the PDF is encrypted)", "كلمة المرور (إذا كان PDF مشفرًا)")))
             .child(div().max_w(px(320.0)).child(password_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(
                         "inspect",
-                        if running { "Inspecting…" } else { "Inspect PDF" },
+                        if running { crate::presentation::i18n::tr("Inspecting…", "جارٍ الفحص…") } else { crate::presentation::i18n::tr("Inspect PDF", "فحص PDF") },
                         true,
                         move |_, _, cx| {
                             let password = password_input.read(cx).content().to_string();
                             let Some(path) = picked.clone() else {
                                 entity.update(cx, |v, cx| {
                                     v.status = Status::Failed {
-                                        message: "Choose a PDF file first.".into(),
+                                        message: crate::presentation::i18n::tr("Choose a PDF file first.", "اختر ملف PDF أولًا.").into(),
                                         details: None,
                                     };
                                     cx.notify();
@@ -206,7 +209,7 @@ impl Render for InfoView {
                                                     details: e.details().map(str::to_owned),
                                                 },
                                             };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });
