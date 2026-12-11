@@ -248,6 +248,7 @@ impl Render for SplitView {
                                                     details: e.details().map(str::to_owned),
                                                 },
                                             };
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });

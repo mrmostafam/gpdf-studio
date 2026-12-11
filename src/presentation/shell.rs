@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use gpui_kit::{
     div, prelude::*, px, rgb, Context, Entity, ExternalPaths, InteractiveElement, MouseButton,
@@ -24,6 +26,34 @@ gpui_kit::actions!(
         TogglePalette, ClosePalette, PaletteEnter
     ]
 );
+
+/// One transient toast notification (bottom corner, auto-dismissed).
+#[derive(Clone)]
+struct Toast {
+    message: String,
+    success: bool,
+    at: Instant,
+}
+
+static TOASTS: Mutex<VecDeque<Toast>> = Mutex::new(VecDeque::new());
+
+/// Queue a toast (called by views on operation completion).
+pub fn toast(message: impl Into<String>, success: bool) {
+    let mut q = TOASTS.lock().unwrap();
+    q.push_back(Toast { message: message.into(), success, at: Instant::now() });
+    while q.len() > 3 {
+        q.pop_front();
+    }
+}
+
+fn drain_toasts() -> Vec<(String, bool)> {
+    let mut q = TOASTS.lock().unwrap();
+    let now = Instant::now();
+    while q.front().is_some_and(|t| now.duration_since(t.at) > Duration::from_secs(5)) {
+        q.pop_front();
+    }
+    q.iter().map(|t| (t.message.clone(), t.success)).collect()
+}
 
 /// Root view: custom titlebar + sidebar navigation + scrollable workspace.
 pub struct ShellView {
@@ -74,6 +104,28 @@ impl ShellView {
         let handle = engine_handle(engine);
         let palette_input = cx.new(|cx| TextInput::new(cx, "Search tools…", false));
         cx.observe(&palette_input, |_, _, cx| cx.notify()).detach();
+        // Watch the toast queue and re-render the shell when it changes.
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let mut seen = String::new();
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+                let key = drain_toasts()
+                    .iter()
+                    .map(|(m, s)| format!("{s}:{m}"))
+                    .collect::<Vec<_>>()
+                    .join("|");
+                if key != seen {
+                    seen = key;
+                    let _ = cx.update(|cx| {
+                        let _ = weak.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            }
+        })
+        .detach();
         Self {
             tool: Tool::Home,
             focus_handle: cx.focus_handle(),
@@ -550,6 +602,39 @@ impl ShellView {
                     .child("×"),
             )
     }
+
+    fn toasts_overlay(&self) -> impl IntoElement {
+        let mut stack = div()
+            .absolute()
+            .bottom(px(16.0))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w(px(340.0));
+        stack = if crate::presentation::i18n::is_ar() {
+            stack.left(px(16.0))
+        } else {
+            stack.right(px(16.0))
+        };
+        for (msg, ok) in drain_toasts() {
+            stack = stack.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .p_3()
+                    .rounded_lg()
+                    .bg(rgb(Theme::panel_bg()))
+                    .border_1()
+                    .border_color(rgb(if ok { Theme::success() } else { Theme::error() }))
+                    .shadow_lg()
+                    .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(if ok { Theme::success() } else { Theme::error() })))
+                    .child(div().text_sm().text_color(rgb(Theme::text())).child(msg)),
+            );
+        }
+        stack
+    }
 }
 
 impl gpui_kit::Focusable for ShellView {
@@ -745,5 +830,6 @@ impl Render for ShellView {
         root.child(self.titlebar(entity.clone())).child(row)
             .on_drop::<ExternalPaths>(Self::drop_handler(drop_entity))
             .when(self.show_palette, |r| r.child(self.palette_overlay(cx)))
+            .when(!drain_toasts().is_empty(), |r| r.child(self.toasts_overlay()))
     }
 }

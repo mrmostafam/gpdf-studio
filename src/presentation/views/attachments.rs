@@ -101,7 +101,8 @@ impl AttachmentsView {
                                     Ok(()) => Status::Done(format!("Extracted to {}", dest.display())),
                                     Err(e) => Status::Failed { message: e.user_message(), details: e.details().map(str::to_owned) },
                                 };
-                                v.task = None;
+                                match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            v.task = None;
                                 cx.notify();
                             });
                         });
@@ -264,6 +265,7 @@ impl Render for AttachmentsView {
                                                 Ok(out) => Status::Done(format!("Attachment added → {}", out.display())),
                                                 Err(e) => Status::Failed { message: e.user_message(), details: e.details().map(str::to_owned) },
                                             };
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });
@@ -310,6 +312,7 @@ impl Render for AttachmentsView {
                                                 }
                                                 Err(e) => Status::Failed { message: e.user_message(), details: e.details().map(str::to_owned) },
                                             };
+                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
                                             v.task = None;
                                             cx.notify();
                                         });
@@ -381,7 +384,8 @@ impl Render for AttachmentsView {
                                             Ok(out) => Status::Done(format!("Attachments copied → {}", out.display())),
                                             Err(e) => Status::Failed { message: e.user_message(), details: e.details().map(str::to_owned) },
                                         };
-                                        v.task = None;
+                                        match &v.status { Status::Done(_) => crate::presentation::shell::toast("Operation completed successfully", true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            v.task = None;
                                         cx.notify();
                                     });
                                 });
