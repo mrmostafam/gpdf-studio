@@ -1,18 +1,26 @@
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, rgb, Context, Entity, MouseButton, Render, Window};
+use gpui::{
+    div, prelude::*, px, rgb, Context, Entity, ExternalPaths, InteractiveElement, MouseButton,
+    Point, Render, ScrollHandle, Window, WindowControlArea,
+};
 
 use crate::application::{engine_handle, EngineHandle, PdfEngine};
 use crate::infrastructure::config;
 use crate::infrastructure::qpdf::{QpdfEngine, StdRunner};
+use crate::presentation::components::drop::pdf_paths;
 use crate::presentation::state::Tool;
 use crate::presentation::theme::Theme;
-use crate::presentation::views::{AttachmentsView, DecryptView, EncryptView, ExtractView, InfoView, InspectView, MergeView, OptimizeView, OrganizeView, OverlayView, RotateView, SettingsView, SplitView, ValidateView};
+use crate::presentation::views::{
+    AttachmentsView, DecryptView, EncryptView, ExtractView, InfoView, InspectView, MergeView,
+    OptimizeView, OrganizeView, OverlayView, RotateView, SettingsView, SplitView, ValidateView,
+};
 
-/// Root view: sidebar navigation + workspace.
+/// Root view: custom titlebar + sidebar navigation + scrollable workspace.
 pub struct ShellView {
     tool: Tool,
     engine: EngineHandle,
+    scroll_handle: ScrollHandle,
     info_view: Entity<InfoView>,
     validate_view: Entity<ValidateView>,
     merge_view: Entity<MergeView>,
@@ -49,6 +57,7 @@ impl ShellView {
         Self {
             tool: Tool::Home,
             engine: handle.clone(),
+            scroll_handle: ScrollHandle::new(),
             info_view: cx.new(|cx| InfoView::new(cx, handle.clone())),
             validate_view: cx.new(|_| ValidateView::new(handle.clone())),
             merge_view: cx.new(|_| MergeView::new(handle.clone())),
@@ -66,6 +75,11 @@ impl ShellView {
         }
     }
 
+    fn navigate(&mut self, tool: Tool) {
+        self.tool = tool;
+        self.scroll_handle.set_offset(Point::default());
+    }
+
     fn tool_card(entity: Entity<Self>, tool: Tool, index: usize) -> impl IntoElement {
         div()
             .id(format!("home-{}", tool.title()))
@@ -79,7 +93,7 @@ impl ShellView {
             .hover(|s| s.border_color(rgb(Theme::accent())))
             .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                 entity.update(cx, |view, cx| {
-                    view.tool = tool;
+                    view.navigate(tool);
                     cx.notify();
                 });
             })
@@ -93,28 +107,27 @@ impl ShellView {
             .child(div().mt_1().text_sm().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tool_description(tool)))
     }
 
-    fn home(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn home(&self, cx: &mut Context<Self>, cols: usize) -> gpui::Div {
         let entity = cx.entity();
         let tools: Vec<Tool> = Tool::ALL
             .iter()
             .copied()
             .filter(|t| !matches!(t, Tool::Home | Tool::Settings))
             .collect();
-        let mut grid = div().flex().flex_col().gap_3().max_w(px(900.0));
-        for (i, row) in tools.chunks(3).enumerate() {
+        let mut grid = div().flex().flex_col().gap_3().w_full();
+        for (i, row) in tools.chunks(cols.max(1)).enumerate() {
             let mut r = div().flex().flex_row().gap_3();
             for (j, t) in row.iter().enumerate() {
-                r = r.child(Self::tool_card(entity.clone(), *t, i * 3 + j));
+                r = r.child(Self::tool_card(entity.clone(), *t, i * cols + j));
             }
             grid = grid.child(r);
         }
         grid
     }
 
-    fn sidebar_item(entity: Entity<Self>, tool: Tool, selected: bool) -> impl IntoElement {
-        div()
+    fn sidebar_item(entity: Entity<Self>, tool: Tool, selected: bool, compact: bool) -> impl IntoElement {
+        let mut item = div()
             .id(tool.title())
-            .px_3()
             .py_2()
             .rounded_md()
             .cursor_pointer()
@@ -127,21 +140,64 @@ impl ShellView {
             .hover(|s| s.bg(rgb(Theme::hover_bg())))
             .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                 entity.update(cx, |view, cx| {
-                    view.tool = tool;
+                    view.navigate(tool);
+                    cx.notify();
+                });
+            });
+        if compact {
+            let letter = crate::presentation::i18n::tool_title(tool).chars().next().unwrap_or('?');
+            item = item
+                .justify_center()
+                .px_0()
+                .child(
+                    div()
+                        .w(px(32.0))
+                        .h(px(32.0))
+                        .rounded_md()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(if selected { rgb(Theme::accent()) } else { rgb(Theme::sidebar_bg()) })
+                        .text_color(if selected { rgb(0xffffff) } else { rgb(Theme::text_muted()) })
+                        .child(letter.to_string()),
+                );
+        } else {
+            item = item
+                .px_3()
+                .child(
+                    div()
+                        .w(px(3.0))
+                        .h(px(16.0))
+                        .rounded_full()
+                        .bg(if selected { rgb(Theme::accent()) } else { rgb(Theme::sidebar_bg()) }),
+                )
+                .child(crate::presentation::i18n::tool_title(tool));
+        }
+        item
+    }
+
+    fn chip(entity: Entity<Self>, tool: Tool, selected: bool) -> impl IntoElement {
+        div()
+            .id(format!("chip-{}", tool.title()))
+            .px_3()
+            .py_1()
+            .rounded_full()
+            .cursor_pointer()
+            .flex_none()
+            .bg(if selected { rgb(Theme::accent()) } else { rgb(Theme::panel_bg()) })
+            .border_1()
+            .border_color(if selected { rgb(Theme::accent()) } else { rgb(Theme::border()) })
+            .text_color(if selected { rgb(0xffffff) } else { rgb(Theme::text_muted()) })
+            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                entity.update(cx, |view, cx| {
+                    view.navigate(tool);
                     cx.notify();
                 });
             })
-            .child(
-                div()
-                    .w(px(3.0))
-                    .h(px(16.0))
-                    .rounded_full()
-                    .bg(if selected { rgb(Theme::accent()) } else { rgb(Theme::sidebar_bg()) }),
-            )
             .child(crate::presentation::i18n::tool_title(tool))
     }
 
-    fn workspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn workspace(&self, cx: &mut Context<Self>, cols: usize) -> impl IntoElement {
         let mut page = div()
             .flex()
             .flex_col()
@@ -150,49 +206,91 @@ impl ShellView {
             .child(div().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tool_description(self.tool)))
             .child(div().h(px(1.0)).w_full().bg(rgb(Theme::border())));
 
-        if self.tool == Tool::Home {
-            page = page.child(self.home(cx));
-        } else if self.tool == Tool::Info {
-            page = page.child(self.info_view.clone());
-        } else if self.tool == Tool::Validate {
-            page = page.child(self.validate_view.clone());
-        } else if self.tool == Tool::Merge {
-            page = page.child(self.merge_view.clone());
-        } else if self.tool == Tool::Split {
-            page = page.child(self.split_view.clone());
-        } else if self.tool == Tool::Rotate {
-            page = page.child(self.rotate_view.clone());
-        } else if self.tool == Tool::Extract {
-            page = page.child(self.extract_view.clone());
-        } else if self.tool == Tool::Attachments {
-            page = page.child(self.attachments_view.clone());
-        } else if self.tool == Tool::Overlay {
-            page = page.child(self.overlay_view.clone());
-        } else if self.tool == Tool::Organize {
-            page = page.child(self.organize_view.clone());
-        } else if self.tool == Tool::Encrypt {
-            page = page.child(self.encrypt_view.clone());
-        } else if self.tool == Tool::Decrypt {
-            page = page.child(self.decrypt_view.clone());
-        } else if self.tool == Tool::Optimize {
-            page = page.child(self.optimize_view.clone());
-        } else if self.tool == Tool::DeepInspect {
-            page = page.child(self.inspect_view.clone());
-        } else {
-            page = page.child(self.settings_view.clone());
-        }
+        page = match self.tool {
+            Tool::Home => page.child(self.home(cx, cols)),
+            Tool::Info => page.child(self.info_view.clone()),
+            Tool::Validate => page.child(self.validate_view.clone()),
+            Tool::Merge => page.child(self.merge_view.clone()),
+            Tool::Split => page.child(self.split_view.clone()),
+            Tool::Rotate => page.child(self.rotate_view.clone()),
+            Tool::Extract => page.child(self.extract_view.clone()),
+            Tool::Attachments => page.child(self.attachments_view.clone()),
+            Tool::Overlay => page.child(self.overlay_view.clone()),
+            Tool::Organize => page.child(self.organize_view.clone()),
+            Tool::Encrypt => page.child(self.encrypt_view.clone()),
+            Tool::Decrypt => page.child(self.decrypt_view.clone()),
+            Tool::Optimize => page.child(self.optimize_view.clone()),
+            Tool::DeepInspect => page.child(self.inspect_view.clone()),
+            Tool::Settings => page.child(self.settings_view.clone()),
+        };
         page
+    }
+
+    fn titlebar(&self) -> impl IntoElement {
+        let mut bar = div()
+            .h(px(40.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .px_3()
+            .gap_3()
+            .bg(rgb(Theme::sidebar_bg()))
+            .border_b_1()
+            .border_color(rgb(Theme::border()));
+        if crate::presentation::i18n::is_ar() {
+            bar = bar.flex_row_reverse();
+        }
+        bar.child(
+                div()
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .rounded_md()
+                    .bg(rgb(Theme::accent()))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(rgb(0xffffff))
+                    .child("G"),
+            )
+            .child(div().text_sm().text_color(rgb(Theme::text())).child("GPDF Studio"))
+            .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
+            .child(
+                div().id("win-min").px_3().py_1().rounded_md().cursor_pointer()
+                    .text_color(rgb(Theme::text_muted()))
+                    .hover(|s| s.bg(rgb(Theme::hover_bg())).text_color(rgb(Theme::text())))
+                    .on_mouse_up(MouseButton::Left, |_, window, _| window.minimize_window())
+                    .child("—"),
+            )
+            .child(
+                div().id("win-max").px_3().py_1().rounded_md().cursor_pointer()
+                    .text_color(rgb(Theme::text_muted()))
+                    .hover(|s| s.bg(rgb(Theme::hover_bg())).text_color(rgb(Theme::text())))
+                    .on_mouse_up(MouseButton::Left, |_, window, _| window.zoom_window())
+                    .child("▢"),
+            )
+            .child(
+                div().id("win-close").px_3().py_1().rounded_md().cursor_pointer()
+                    .text_color(rgb(Theme::text_muted()))
+                    .hover(|s| s.bg(rgb(Theme::error())).text_color(rgb(0xffffff)))
+                    .on_mouse_up(MouseButton::Left, |_, _, cx| cx.quit())
+                    .child("×"),
+            )
     }
 }
 
 impl Render for ShellView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
+        let vw = window.viewport_size().width;
+        let compact = vw >= px(760.0) && vw < px(1100.0);
+        let small = vw < px(760.0);
+        let cols = if vw >= px(1000.0) { 3 } else if vw >= px(640.0) { 2 } else { 1 };
+
         let mut nav_items: Vec<gpui::AnyElement> = Vec::new();
         let mut prev_section = "";
         for t in Tool::ALL {
             let section = t.section();
-            if !section.is_empty() && section != prev_section {
+            if !compact && !section.is_empty() && section != prev_section {
                 nav_items.push(
                     div()
                         .mt_4()
@@ -205,8 +303,9 @@ impl Render for ShellView {
                 );
             }
             prev_section = section;
-            nav_items.push(Self::sidebar_item(entity.clone(), t, t == self.tool).into_any_element());
+            nav_items.push(Self::sidebar_item(entity.clone(), t, t == self.tool, compact).into_any_element());
         }
+
         let qpdf_status = {
             let guard = self.engine.lock().unwrap();
             match guard.as_ref() {
@@ -217,15 +316,45 @@ impl Render for ShellView {
                 None => (Theme::error(), "QPDF not found".to_string()),
             }
         };
-        let root = Theme::app_bg().flex();
-        let root = if crate::presentation::i18n::is_ar() {
-            root.flex_row_reverse()
-        } else {
-            root.flex_row()
-        };
-        root.child(
+
+        // Custom scrollbar thumb geometry from the scroll handle state.
+        let viewport_h = f32::from(window.viewport_size().height);
+        let max_off = f32::from(self.scroll_handle.max_offset().y);
+        let cur_off = -f32::from(self.scroll_handle.offset().y);
+        let scrollbar = if max_off > 0.0 && viewport_h > 0.0 {
+            let track = (viewport_h - 16.0).max(40.0);
+            let thumb_h = (track * track / (track + max_off)).clamp(24.0, track);
+            let thumb_top = if max_off > 0.0 {
+                (cur_off / max_off) * (track - thumb_h)
+            } else {
+                0.0
+            };
+            Some(
                 div()
-                    .w(px(230.0))
+                    .absolute()
+                    .top(px(8.0 + thumb_top))
+                    .right(px(4.0))
+                    .w(px(6.0))
+                    .h(px(thumb_h))
+                    .rounded_full()
+                    .bg(rgb(Theme::text_muted())),
+            )
+        } else {
+            None
+        };
+
+        let drop_entity = entity.clone();
+        let root = Theme::app_bg().flex().flex_col();
+        let root = if crate::presentation::i18n::is_ar() {
+            root
+        } else {
+            root
+        };
+        let mut row = div().flex().flex_row().flex_1().min_h_0();
+        if !small {
+            row = row.child(
+                div()
+                    .w(px(if compact { 68.0 } else { 230.0 }))
                     .h_full()
                     .bg(rgb(Theme::sidebar_bg()))
                     .border_r_1()
@@ -236,6 +365,7 @@ impl Render for ShellView {
                     .gap_1()
                     .child(
                         div().flex().flex_row().items_center().gap_3().mb_5()
+                            .when(compact, |b| b.justify_center())
                             .child(
                                 div().w(px(32.0)).h(px(32.0)).rounded_lg()
                                     .bg(rgb(Theme::accent()))
@@ -243,11 +373,13 @@ impl Render for ShellView {
                                     .text_color(rgb(0xffffff))
                                     .child("G"),
                             )
-                            .child(
-                                div().flex().flex_col()
-                                    .child(div().text_color(rgb(Theme::text())).child("GPDF Studio"))
-                                    .child(div().text_xs().text_color(rgb(Theme::text_muted())).child("PDF Toolkit")),
-                            ),
+                            .when(!compact, |b| {
+                                b.child(
+                                    div().flex().flex_col()
+                                        .child(div().text_color(rgb(Theme::text())).child("GPDF Studio"))
+                                        .child(div().text_xs().text_color(rgb(Theme::text_muted())).child("PDF Toolkit")),
+                                )
+                            }),
                     )
                     .children(nav_items)
                     .child(div().flex_1())
@@ -256,17 +388,88 @@ impl Render for ShellView {
                             .px_3().py_2().rounded_md()
                             .bg(rgb(Theme::panel_bg()))
                             .border_1().border_color(rgb(Theme::border()))
+                            .when(compact, |c| c.justify_center())
                             .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(qpdf_status.0)))
-                            .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(qpdf_status.1)),
+                            .when(!compact, |c| {
+                                c.child(div().text_sm().text_color(rgb(Theme::text_muted())).child(qpdf_status.1.clone()))
+                            }),
                     ),
-            )
-            .child(
+            );
+        }
+        let mut main_col = div().flex_1().min_w_0().flex().flex_col();
+        if small {
+            main_col = main_col.child(
                 div()
-                    .id("workspace-scroll")
-                    .flex_1()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(div().p_8().child(self.workspace(cx))),
-            )
+                    .id("tools-chips")
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .overflow_x_scroll()
+                    .children(
+                        Tool::ALL
+                            .iter()
+                            .map(|t| Self::chip(entity.clone(), *t, *t == self.tool).into_any_element())
+                            .collect::<Vec<_>>(),
+                    ),
+            );
+        }
+        main_col = main_col.child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .id("workspace-scroll")
+                        .h_full()
+                        .track_scroll(&self.scroll_handle)
+                        .overflow_y_scroll()
+                        .child(div().p_8().child(self.workspace(cx, cols))),
+                )
+                .when(scrollbar.is_some(), |c| c.child(scrollbar.unwrap())),
+        );
+        row = row.child(main_col);
+        root.child(self.titlebar()).child(row)
+            .on_drop::<ExternalPaths>(move |paths, _, cx| {
+                let pdfs = pdf_paths(paths);
+                if pdfs.is_empty() {
+                    return;
+                }
+                let entity = drop_entity.clone();
+                entity.update(cx, |view, cx| {
+                    let first = pdfs[0].clone();
+                    match view.tool {
+                        Tool::Home => {
+                            view.navigate(Tool::Merge);
+                            view.merge_view.update(cx, |v, cx| {
+                                v.add_files(pdfs);
+                                cx.notify();
+                            });
+                        }
+                        Tool::Merge => {
+                            view.merge_view.update(cx, |v, cx| {
+                                v.add_files(pdfs);
+                                cx.notify();
+                            });
+                        }
+                        Tool::Info => view.info_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                        Tool::Validate => view.validate_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                        Tool::Split => view.split_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                        Tool::Rotate => view.rotate_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                        Tool::Extract => view.extract_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                        Tool::Organize => view.organize_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                        Tool::Attachments => view.attachments_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                        Tool::Overlay => view.overlay_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                        Tool::Encrypt => view.encrypt_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                        Tool::Decrypt => view.decrypt_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                        Tool::Optimize => view.optimize_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                        Tool::DeepInspect => view.inspect_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                        Tool::Settings => {}
+                    }
+                    cx.notify();
+                });
+            })
     }
 }

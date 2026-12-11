@@ -67,6 +67,11 @@ impl EncryptView {
         }
     }
 
+    pub fn set_picked(&mut self, path: PathBuf) {
+        self.picked = Some(path);
+        self.status = Status::Idle;
+    }
+
     fn label(text: &str) -> gpui::Div {
         div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
     }
@@ -150,7 +155,6 @@ impl EncryptView {
 impl Render for EncryptView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
-        let drop_entity = cx.entity();
         let browse_entity = cx.entity();
         let out_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
@@ -179,12 +183,7 @@ impl Render for EncryptView {
             .flex()
             .flex_col()
             .gap_4()
-            .max_w(px(640.0))
-            .on_drop::<gpui::ExternalPaths>(move |paths, _, cx| {
-                if let Some(p) = crate::presentation::components::drop::pdf_paths(paths).into_iter().next() {
-                    drop_entity.update(cx, |v, cx| { v.picked = Some(p); v.status = Status::Idle; cx.notify(); });
-                }
-            })
+            
             .child(file_row(
                 "PDF file",
                 self.picked.as_ref(),

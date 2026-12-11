@@ -52,6 +52,11 @@ impl AttachmentsView {
         }
     }
 
+    pub fn set_picked(&mut self, path: PathBuf) {
+        self.picked = Some(path);
+        self.status = Status::Idle;
+    }
+
     fn label(text: &str) -> gpui::Div {
         div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
     }
@@ -162,7 +167,7 @@ impl Render for AttachmentsView {
             .flex()
             .flex_col()
             .gap_4()
-            .max_w(px(640.0))
+            
             .child(file_row(
                 "PDF file",
                 self.picked.as_ref(),

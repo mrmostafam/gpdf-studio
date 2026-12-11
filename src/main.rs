@@ -38,6 +38,7 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 titlebar: None,
+                window_min_size: Some(size(px(680.0), px(480.0))),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },

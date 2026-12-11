@@ -39,6 +39,11 @@ impl InfoView {
         }
     }
 
+    pub fn set_picked(&mut self, path: PathBuf) {
+        self.picked = Some(path);
+        self.status = Status::Idle;
+    }
+
     fn row(label: &str, value: String) -> gpui::Div {
         div()
             .flex()
@@ -118,7 +123,6 @@ impl InfoView {
 impl Render for InfoView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
-        let drop_entity = cx.entity();
         let browse_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
         let picked = self.picked.clone();
@@ -129,12 +133,7 @@ impl Render for InfoView {
             .flex()
             .flex_col()
             .gap_4()
-            .max_w(px(640.0))
-            .on_drop::<gpui::ExternalPaths>(move |paths, _, cx| {
-                if let Some(p) = crate::presentation::components::drop::pdf_paths(paths).into_iter().next() {
-                    drop_entity.update(cx, |v, cx| { v.picked = Some(p); v.status = Status::Idle; cx.notify(); });
-                }
-            })
+            
             .child(file_row(
                 "PDF file",
                 self.picked.as_ref(),

@@ -47,6 +47,11 @@ impl MergeView {
         Self { engine, files: Vec::new(), output: None, status: Status::Idle, task: None }
     }
 
+    pub fn add_files(&mut self, files: Vec<PathBuf>) {
+        self.files.extend(files);
+        self.status = Status::Idle;
+    }
+
     fn file_row(entity: Entity<Self>, index: usize, path: PathBuf, first: bool, last: bool) -> impl IntoElement {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "?".into());
         let dir = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
@@ -151,7 +156,6 @@ impl MergeView {
 impl Render for MergeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
-        let drop_entity = cx.entity();
         let add_entity = cx.entity();
         let out_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
@@ -171,13 +175,7 @@ impl Render for MergeView {
             .flex()
             .flex_col()
             .gap_4()
-            .max_w(px(640.0))
-            .on_drop::<gpui::ExternalPaths>(move |paths, _, cx| {
-                let pdfs = crate::presentation::components::drop::pdf_paths(paths);
-                if !pdfs.is_empty() {
-                    drop_entity.update(cx, |v, cx| { v.files.extend(pdfs); v.status = Status::Idle; cx.notify(); });
-                }
-            })
+            
             .child(
                 div().flex().flex_row().gap_3().items_center()
                     .child(button("merge-add", "Add PDFs…", false, move |_, _, cx| {

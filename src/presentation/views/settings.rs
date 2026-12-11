@@ -107,7 +107,7 @@ impl Render for SettingsView {
             .flex()
             .flex_col()
             .gap_4()
-            .max_w(px(640.0))
+            
             .child(status_panel)
             .child(
                 div().flex().flex_row().gap_3().items_center()
