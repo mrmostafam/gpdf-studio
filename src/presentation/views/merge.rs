@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gpui::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
+use gpui::{div, prelude::*, px, rgb, Context, Entity, StatefulInteractiveElement, Render, Task, Window};
 
 use crate::application::{merge_pdfs, MergeReport, EngineHandle};
 use crate::domain::error::AppError;
@@ -12,6 +12,25 @@ enum Status {
     Running,
     Done(MergeReport),
     Failed { message: String, details: Option<String> },
+}
+
+/// Floating preview shown while dragging a file row.
+struct RowDragPreview {
+    label: String,
+}
+
+impl Render for RowDragPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .bg(rgb(Theme::panel_bg()))
+            .border_1()
+            .border_color(rgb(Theme::accent()))
+            .text_color(rgb(Theme::text()))
+            .child(self.label.clone())
+    }
 }
 
 /// Merge PDF tool: ordered file list, output picker, async merge.
@@ -34,7 +53,10 @@ impl MergeView {
         let up_entity = entity.clone();
         let down_entity = entity.clone();
         let rm_entity = entity.clone();
+        let drop_entity = entity.clone();
+        let drag_name = name.clone();
         div()
+            .id(format!("merge-row-{index}"))
             .flex()
             .flex_row()
             .items_center()
@@ -42,14 +64,29 @@ impl MergeView {
             .px_3()
             .py_2()
             .rounded_md()
-            .bg(rgb(Theme::PANEL_BG))
+            .cursor_grab()
+            .bg(rgb(Theme::panel_bg()))
             .border_1()
-            .border_color(rgb(Theme::BORDER))
-            .child(div().w(px(28.0)).text_color(rgb(Theme::TEXT_MUTED)).child(format!("{}", index + 1)))
+            .border_color(rgb(Theme::border()))
+            .on_drag::<usize, RowDragPreview>(index, move |_idx, _offset, _window, cx| {
+                let label = drag_name.clone();
+                cx.new(|_| RowDragPreview { label })
+            })
+            .on_drop::<usize>(move |from, _, cx| {
+                let from = *from;
+                drop_entity.update(cx, |v, cx| {
+                    if from < v.files.len() && from != index {
+                        let item = v.files.remove(from);
+                        v.files.insert(index.min(v.files.len()), item);
+                    }
+                    cx.notify();
+                });
+            })
+            .child(div().w(px(28.0)).text_color(rgb(Theme::text_muted())).child(format!("{}", index + 1)))
             .child(
                 div().flex_1().flex().flex_col()
-                    .child(div().text_color(rgb(Theme::TEXT)).child(name))
-                    .child(div().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(dir)),
+                    .child(div().text_color(rgb(Theme::text())).child(name))
+                    .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(dir)),
             )
             .when(!first, |r| {
                 r.child(button(format!("up-{index}"), "Up", false, move |_, _, cx| {
@@ -79,16 +116,16 @@ impl MergeView {
         let mut panel = Theme::panel();
         panel = match &self.status {
             Status::Idle => panel.child(
-                div().text_color(rgb(Theme::TEXT_MUTED))
+                div().text_color(rgb(Theme::text_muted()))
                     .child("Drag PDFs here or click Add PDFs, choose an output file, then click Merge."),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::TEXT)).child("Merging…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Merging…")),
             Status::Done(report) => {
                 let pages = report.pages.map(|n| format!(" — {n} pages")).unwrap_or_default();
                 panel
                     .child(div().text_color(rgb(0x46a758)).child("Merge complete"))
                     .child(
-                        div().mt_1().text_sm().text_color(rgb(Theme::TEXT_MUTED))
+                        div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(format!(
                                 "{} files → {}{}",
                                 report.input_count,
@@ -101,7 +138,7 @@ impl MergeView {
                 panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
                 if let Some(d) = details {
                     panel = panel.child(
-                        div().mt_2().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(d.clone()),
+                        div().mt_2().text_sm().text_color(rgb(Theme::text_muted())).child(d.clone()),
                     );
                 }
                 panel
@@ -156,7 +193,7 @@ impl Render for MergeView {
                         }
                     }))
                     .child(
-                        div().text_sm().text_color(rgb(Theme::TEXT_MUTED))
+                        div().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(format!("{} file(s) selected", self.files.len())),
                     ),
             )
@@ -176,7 +213,7 @@ impl Render for MergeView {
                         }
                     }))
                     .child(
-                        div().text_color(rgb(Theme::TEXT_MUTED))
+                        div().text_color(rgb(Theme::text_muted()))
                             .child(output.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "No output chosen".into())),
                     ),
             )

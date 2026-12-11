@@ -35,9 +35,9 @@ impl ValidateView {
         let mut panel = Theme::panel();
         panel = match &self.status {
             Status::Idle => panel.child(
-                div().text_color(rgb(Theme::TEXT_MUTED)).child("Choose a PDF file, then click Validate."),
+                div().text_color(rgb(Theme::text_muted())).child("Choose a PDF file, then click Validate."),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::TEXT)).child("Validating…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Validating…")),
             Status::Done(report) => {
                 let (color, heading) = match report.status {
                     ValidationStatus::Clean => (0x46a758, ValidationStatus::Clean.label()),
@@ -47,12 +47,12 @@ impl ValidateView {
                 panel = panel.child(div().text_color(rgb(color)).child(heading));
                 for line in report.messages.iter().take(MAX_LINES) {
                     panel = panel.child(
-                        div().mt_1().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(line.clone()),
+                        div().mt_1().text_sm().text_color(rgb(Theme::text_muted())).child(line.clone()),
                     );
                 }
                 if report.messages.len() > MAX_LINES {
                     panel = panel.child(
-                        div().mt_2().text_sm().text_color(rgb(Theme::TEXT_MUTED))
+                        div().mt_2().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(format!("…and {} more lines", report.messages.len() - MAX_LINES)),
                     );
                 }
@@ -62,7 +62,7 @@ impl ValidateView {
                 panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
                 if let Some(d) = details {
                     panel = panel.child(
-                        div().mt_2().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(d.clone()),
+                        div().mt_2().text_sm().text_color(rgb(Theme::text_muted())).child(d.clone()),
                     );
                 }
                 panel

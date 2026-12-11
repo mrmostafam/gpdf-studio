@@ -6,6 +6,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Settings {
     pub qpdf_path: Option<PathBuf>,
+    /// "en" (default) or "ar".
+    #[serde(default)]
+    pub lang: Option<String>,
+    /// "dark" (default) or "light".
+    #[serde(default)]
+    pub theme: Option<String>,
 }
 
 fn settings_path() -> Option<PathBuf> {

@@ -1,4 +1,5 @@
 pub mod components;
+pub mod i18n;
 pub mod shell;
 pub mod state;
 pub mod theme;

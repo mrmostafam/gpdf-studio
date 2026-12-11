@@ -40,8 +40,14 @@
       (`.github/workflows/build.yml`, first run will prove Linux), release build ✅
       (`target\release\gpdf-studio.exe` launches).
   - Drag-and-drop: OS file drops wired via GPUI `ExternalPaths` (Merge appends all
-    PDFs; single-file tools take the first PDF). Internal list drag-reorder TBD.
-  - Deferred: screenshot/accessibility audit, operation history, light theme, Arabic/RTL.
+    PDFs; single-file tools take the first PDF). Internal list drag-reorder done
+    (`on_drag::<usize>` + preview view + `on_drop` on rows; Up/Down retained).
+  - Arabic/RTL: `Lang` + `tr(en, ar)` infrastructure, Tool titles/descriptions and
+    Settings fully localized, shell mirrors (sidebar right) in Arabic. Tool-internal
+    strings still English (wrap with `tr()` incrementally).
+  - Light theme: `Theme` token fns switch dark/light live from Settings
+    (persisted `theme`/`lang` in settings.json).
+  - Deferred: screenshot/accessibility audit, operation history, full string localization.
   - Packaging: `scripts/package-windows.ps1` builds release + stages folder/zip,
     optionally bundling QPDF sidecar (verified: empty PATH still finds it).
     `dist/gpdf-studio-0.1.0-win64.zip` (8.2 MB with QPDF) produced locally.

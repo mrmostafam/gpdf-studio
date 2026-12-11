@@ -39,7 +39,7 @@ impl DecryptView {
     }
 
     fn label(text: &str) -> gpui::Div {
-        div().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(text.to_string())
+        div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
     }
 
     fn default_output_name(picked: &Option<PathBuf>) -> String {
@@ -56,21 +56,21 @@ impl DecryptView {
         let mut panel = Theme::panel();
         panel = match &self.status {
             Status::Idle => panel.child(
-                div().text_color(rgb(Theme::TEXT_MUTED))
+                div().text_color(rgb(Theme::text_muted()))
                     .child("Creates an unprotected copy. The original file is never changed. Only decrypt files you are authorized to open."),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::TEXT)).child("Decrypting…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Decrypting…")),
             Status::Done(report) => panel
                 .child(div().text_color(rgb(0x46a758)).child("Decryption complete"))
                 .child(
-                    div().mt_1().text_sm().text_color(rgb(Theme::TEXT_MUTED))
+                    div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                         .child(format!("Saved to {}", report.output.display())),
                 ),
             Status::Failed { message, details } => {
                 panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
                 if let Some(d) = details {
                     panel = panel.child(
-                        div().mt_2().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(d.clone()),
+                        div().mt_2().text_sm().text_color(rgb(Theme::text_muted())).child(d.clone()),
                     );
                 }
                 panel

@@ -41,7 +41,7 @@ impl OptimizeView {
     }
 
     fn label(text: &str) -> gpui::Div {
-        div().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(text.to_string())
+        div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
     }
 
     fn mode_button(entity: Entity<Self>, mode: ObjectStreams, label: &str, selected: bool) -> impl IntoElement {
@@ -72,21 +72,21 @@ impl OptimizeView {
         let mut panel = Theme::panel();
         panel = match &self.status {
             Status::Idle => panel.child(
-                div().text_color(rgb(Theme::TEXT_MUTED))
+                div().text_color(rgb(Theme::text_muted()))
                     .child("Structural optimization only: linearization, object streams, and stream compression. Images are not recompressed."),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::TEXT)).child("Optimizing…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Optimizing…")),
             Status::Done(report) => {
                 panel = panel
                     .child(div().text_color(rgb(0x46a758)).child("Optimization complete"))
                     .child(
-                        div().mt_1().text_sm().text_color(rgb(Theme::TEXT_MUTED))
+                        div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(format!("Saved to {}", report.output.display())),
                     );
                 if let (Some(i), Some(o)) = (report.input_size, report.output_size) {
                     let pct = if i > 0 { (o as f64 - i as f64) / i as f64 * 100.0 } else { 0.0 };
                     panel = panel.child(
-                        div().mt_1().text_sm().text_color(rgb(Theme::TEXT_MUTED))
+                        div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(format!("{} → {} ({:+.1}%)", Self::size(i), Self::size(o), pct)),
                     );
                 }
@@ -96,7 +96,7 @@ impl OptimizeView {
                 panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
                 if let Some(d) = details {
                     panel = panel.child(
-                        div().mt_2().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(d.clone()),
+                        div().mt_2().text_sm().text_color(rgb(Theme::text_muted())).child(d.clone()),
                     );
                 }
                 panel

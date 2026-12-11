@@ -15,12 +15,12 @@ pub fn file_row(
     let shown = path
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| placeholder.to_string());
-    let color = if path.is_some() { Theme::TEXT } else { Theme::TEXT_MUTED };
+    let color = if path.is_some() { Theme::text() } else { Theme::text_muted() };
     div()
         .flex()
         .flex_col()
         .gap_2()
-        .child(div().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(label.to_string()))
+        .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(label.to_string()))
         .child(
             div()
                 .flex()
@@ -33,9 +33,9 @@ pub fn file_row(
                         .px_3()
                         .py_2()
                         .rounded_md()
-                        .bg(rgb(Theme::PANEL_BG))
+                        .bg(rgb(Theme::panel_bg()))
                         .border_1()
-                        .border_color(rgb(Theme::BORDER))
+                        .border_color(rgb(Theme::border()))
                         .text_color(rgb(color))
                         .child(shown),
                 )

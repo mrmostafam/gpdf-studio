@@ -8,6 +8,7 @@ use crate::infrastructure::config::{load as load_settings, save as save_settings
 use crate::infrastructure::qpdf::{QpdfEngine, StdRunner};
 use crate::presentation::components::button::button;
 use crate::presentation::components::file_row::file_row;
+use crate::presentation::i18n::{self, Lang};
 use crate::presentation::theme::Theme;
 
 /// Settings tool: QPDF executable (auto-detect or custom path), applied live.
@@ -26,8 +27,26 @@ impl SettingsView {
         }
     }
 
+    fn prefs(&self) -> Settings {
+        Settings {
+            qpdf_path: self.chosen.clone(),
+            lang: Some(if i18n::lang() == Lang::Ar { "ar" } else { "en" }.into()),
+            theme: Some(if Theme::is_dark() { "dark" } else { "light" }.into()),
+        }
+    }
+
+    fn apply_prefs(&mut self, lang: Lang, dark: bool) {
+        i18n::set_lang(lang);
+        Theme::set_dark(dark);
+        match save_settings(&self.prefs()) {
+            Ok(()) => self.message = Some(i18n::tr("Saved.", "تم الحفظ.").into()),
+            Err(e) => self.message = Some(format!("Could not save settings: {e}")),
+        }
+    }
+
     fn apply(&mut self, chosen: Option<PathBuf>) {
-        let settings = Settings { qpdf_path: chosen.clone() };
+        self.chosen = chosen.clone();
+        let settings = self.prefs();
         if let Err(e) = save_settings(&settings) {
             self.message = Some(format!("Could not save settings: {e}"));
             return;
@@ -46,7 +65,7 @@ impl SettingsView {
     }
 
     fn label(text: &str) -> gpui::Div {
-        div().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(text.to_string())
+        div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
     }
 
     fn row(label: &str, value: String) -> gpui::Div {
@@ -55,8 +74,8 @@ impl SettingsView {
             .flex_row()
             .gap_3()
             .py_1()
-            .child(div().w(px(160.0)).text_color(rgb(Theme::TEXT_MUTED)).child(label.to_string()))
-            .child(div().text_color(rgb(Theme::TEXT)).child(value))
+            .child(div().w(px(160.0)).text_color(rgb(Theme::text_muted())).child(label.to_string()))
+            .child(div().text_color(rgb(Theme::text())).child(value))
     }
 }
 
@@ -69,20 +88,18 @@ impl Render for SettingsView {
             guard.as_ref().map(|e| (e.executable().to_path_buf(), e.version()))
         };
 
-        let mut status_panel = div()
-            .p_5()
-            .rounded_md()
-            .bg(rgb(Theme::PANEL_BG))
-            .border_1()
-            .border_color(rgb(Theme::BORDER));
+        let mut status_panel = Theme::panel();
         status_panel = match &status {
             Some((exe, v)) => status_panel
-                .child(Self::row("Status", "QPDF found".into()))
-                .child(Self::row("Executable", exe.display().to_string()))
-                .child(Self::row("Version", format!("{}.{}.{}", v.0, v.1, v.2))),
+                .child(Self::row(i18n::tr("Status", "الحالة"), i18n::tr("QPDF found", "تم العثور على QPDF").into()))
+                .child(Self::row(i18n::tr("Executable", "الملف التنفيذي"), exe.display().to_string()))
+                .child(Self::row(i18n::tr("Version", "الإصدار"), format!("{}.{}.{}", v.0, v.1, v.2))),
             None => status_panel.child(
                 div().text_color(rgb(0xe5484d))
-                    .child("QPDF was not found. Install it (Windows: winget install qpdf; Linux: apt install qpdf) or choose its executable below."),
+                    .child(i18n::tr(
+                        "QPDF was not found. Install it (Windows: winget install qpdf; Linux: apt install qpdf) or choose its executable below.",
+                        "لم يتم العثور على QPDF. قم بتثبيته (Windows: winget install qpdf؛ Linux: apt install qpdf) أو اختر ملفه التنفيذي أدناه.",
+                    )),
             ),
         };
 
@@ -92,10 +109,34 @@ impl Render for SettingsView {
             .gap_4()
             .max_w(px(640.0))
             .child(status_panel)
+            .child(
+                div().flex().flex_row().gap_3().items_center()
+                    .child(Self::label(i18n::tr("Language", "اللغة")))
+                    .child(button("lang-en", "English", i18n::lang() == Lang::En, {
+                        let entity = entity.clone();
+                        move |_, _, cx| entity.update(cx, |v, cx| { v.apply_prefs(Lang::En, Theme::is_dark()); cx.notify(); })
+                    }))
+                    .child(button("lang-ar", "العربية", i18n::lang() == Lang::Ar, {
+                        let entity = entity.clone();
+                        move |_, _, cx| entity.update(cx, |v, cx| { v.apply_prefs(Lang::Ar, Theme::is_dark()); cx.notify(); })
+                    })),
+            )
+            .child(
+                div().flex().flex_row().gap_3().items_center()
+                    .child(Self::label(i18n::tr("Theme", "المظهر")))
+                    .child(button("theme-dark", i18n::tr("Dark", "داكن"), Theme::is_dark(), {
+                        let entity = entity.clone();
+                        move |_, _, cx| entity.update(cx, |v, cx| { v.apply_prefs(i18n::lang(), true); cx.notify(); })
+                    }))
+                    .child(button("theme-light", i18n::tr("Light", "فاتح"), !Theme::is_dark(), {
+                        let entity = entity.clone();
+                        move |_, _, cx| entity.update(cx, |v, cx| { v.apply_prefs(i18n::lang(), false); cx.notify(); })
+                    })),
+            )
             .child(file_row(
-                "QPDF executable (blank = auto-detect)",
+                i18n::tr("QPDF executable (blank = auto-detect)", "ملف QPDF التنفيذي (فارغ = كشف تلقائي)"),
                 self.chosen.as_ref(),
-                "Auto-detect from PATH",
+                i18n::tr("Auto-detect from PATH", "??? ?????? ?? PATH"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new().pick_file() {
                         browse_entity.update(cx, |v, cx| {
@@ -107,7 +148,7 @@ impl Render for SettingsView {
             ))
             .child(
                 div().flex().flex_row().gap_3().items_center()
-                    .child(button("settings-save", "Save & Apply", true, {
+                    .child(button("settings-save", i18n::tr("Save & Apply", "??? ??????"), true, {
                         let entity = entity.clone();
                         move |_, _, cx| {
                             let chosen = entity.read(cx).chosen.clone();
@@ -117,7 +158,7 @@ impl Render for SettingsView {
                             });
                         }
                     }))
-                    .child(button("settings-reset", "Reset to Auto-detect", false, {
+                    .child(button("settings-reset", i18n::tr("Reset to Auto-detect", "????? ????? ????? ????????"), false, {
                         let entity = entity.clone();
                         move |_, _, cx| {
                             entity.update(cx, |v, cx| {

@@ -49,34 +49,34 @@ impl SplitView {
     }
 
     fn label(text: &str) -> gpui::Div {
-        div().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(text.to_string())
+        div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
     }
 
     fn status_panel(&self) -> gpui::Div {
         let mut panel = Theme::panel();
         panel = match &self.status {
             Status::Idle => panel.child(
-                div().text_color(rgb(Theme::TEXT_MUTED))
+                div().text_color(rgb(Theme::text_muted()))
                     .child("Choose a PDF, an output folder, then click Split."),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::TEXT)).child("Splitting…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Splitting…")),
             Status::Done(report) => {
                 let pages = report.input_pages.map(|n| format!(" ({n} pages)")).unwrap_or_default();
                 panel = panel
                     .child(div().text_color(rgb(0x46a758)).child(format!("Split complete{}", pages)))
                     .child(
-                        div().mt_1().text_sm().text_color(rgb(Theme::TEXT_MUTED))
+                        div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(format!("{} file(s) created", report.files.len())),
                     );
                 for f in report.files.iter().take(10) {
                     panel = panel.child(
-                        div().mt_1().text_sm().text_color(rgb(Theme::TEXT_MUTED))
+                        div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(f.file_name().unwrap_or_default().to_string_lossy().into_owned()),
                     );
                 }
                 if report.files.len() > 10 {
                     panel = panel.child(
-                        div().mt_1().text_sm().text_color(rgb(Theme::TEXT_MUTED))
+                        div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(format!("…and {} more", report.files.len() - 10)),
                     );
                 }
@@ -86,7 +86,7 @@ impl SplitView {
                 panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
                 if let Some(d) = details {
                     panel = panel.child(
-                        div().mt_2().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(d.clone()),
+                        div().mt_2().text_sm().text_color(rgb(Theme::text_muted())).child(d.clone()),
                     );
                 }
                 panel
@@ -182,7 +182,7 @@ impl Render for SplitView {
                         }
                     }))
                     .child(
-                        div().text_color(rgb(Theme::TEXT_MUTED))
+                        div().text_color(rgb(Theme::text_muted()))
                             .child(output_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "No folder chosen".into())),
                     ),
             )

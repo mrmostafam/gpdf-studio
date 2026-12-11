@@ -45,8 +45,8 @@ impl InfoView {
             .flex_row()
             .gap_3()
             .py_1()
-            .child(div().w(px(160.0)).text_color(rgb(Theme::TEXT_MUTED)).child(label.to_string()))
-            .child(div().text_color(rgb(Theme::TEXT)).child(value))
+            .child(div().w(px(160.0)).text_color(rgb(Theme::text_muted())).child(label.to_string()))
+            .child(div().text_color(rgb(Theme::text())).child(value))
     }
 
     fn format_size(bytes: u64) -> String {
@@ -63,10 +63,10 @@ impl InfoView {
         let mut panel = Theme::panel();
         panel = match &self.status {
             Status::Idle => panel.child(
-                div().text_color(rgb(Theme::TEXT_MUTED)).child("Choose a PDF file, then click Inspect."),
+                div().text_color(rgb(Theme::text_muted())).child("Choose a PDF file, then click Inspect."),
             ),
             Status::Running => panel.child(
-                div().text_color(rgb(Theme::TEXT)).child("Inspecting…"),
+                div().text_color(rgb(Theme::text())).child("Inspecting…"),
             ),
             Status::Done(info) => {
                 let yn = |b: Option<bool>| match b {
@@ -82,7 +82,7 @@ impl InfoView {
                     .child(Self::row("File size", info.file_size.map(Self::format_size).unwrap_or_else(|| "—".into())));
                 if info.encrypted && info.page_count.is_none() {
                     panel = panel.child(
-                        div().mt_2().text_color(rgb(Theme::TEXT_MUTED))
+                        div().mt_2().text_color(rgb(Theme::text_muted()))
                             .child("This file is password-protected; enter its password above and inspect again."),
                     );
                 }
@@ -92,12 +92,11 @@ impl InfoView {
                 panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
                 if let Some(d) = details {
                     let entity = cx.entity();
-        let drop_entity = cx.entity();
                     let show = self.show_details;
                     panel = panel
                         .child(
                             div().mt_2().id("info-details-toggle").cursor_pointer()
-                                .text_color(rgb(Theme::ACCENT))
+                                .text_color(rgb(Theme::accent()))
                                 .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                                     entity.update(cx, |v, cx| {
                                         v.show_details = !show;
@@ -106,7 +105,7 @@ impl InfoView {
                                 })
                                 .child(if show { "Hide details" } else { "Show details" }),
                         )
-                        .when(show, |p| p.child(div().mt_2().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(d.clone())));
+                        .when(show, |p| p.child(div().mt_2().text_sm().text_color(rgb(Theme::text_muted())).child(d.clone())));
                 }
                 panel
             }
@@ -149,7 +148,7 @@ impl Render for InfoView {
                     }
                 },
             ))
-            .child(div().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child("Password (only if the PDF is encrypted)"))
+            .child(div().text_sm().text_color(rgb(Theme::text_muted())).child("Password (only if the PDF is encrypted)"))
             .child(div().max_w(px(320.0)).child(password_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(

@@ -44,7 +44,7 @@ impl RotateView {
     }
 
     fn label(text: &str) -> gpui::Div {
-        div().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(text.to_string())
+        div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
     }
 
     fn angle_button(entity: Entity<Self>, degrees: i32, angle: i32) -> impl IntoElement {
@@ -60,16 +60,16 @@ impl RotateView {
         let mut panel = Theme::panel();
         panel = match &self.status {
             Status::Idle => panel.child(
-                div().text_color(rgb(Theme::TEXT_MUTED))
+                div().text_color(rgb(Theme::text_muted()))
                     .child("Choose a PDF and output file, then click Rotate. The original is never modified."),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::TEXT)).child("Rotating…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Rotating…")),
             Status::Done(report) => {
                 let pages = report.page_count.map(|n| format!(" ({n} pages)")).unwrap_or_default();
                 panel
                     .child(div().text_color(rgb(0x46a758)).child("Rotation complete"))
                     .child(
-                        div().mt_1().text_sm().text_color(rgb(Theme::TEXT_MUTED))
+                        div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(format!("Rotated by {}° → {}{}", report.degrees, report.output.display(), pages)),
                     )
             }
@@ -77,7 +77,7 @@ impl RotateView {
                 panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
                 if let Some(d) = details {
                     panel = panel.child(
-                        div().mt_2().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(d.clone()),
+                        div().mt_2().text_sm().text_color(rgb(Theme::text_muted())).child(d.clone()),
                     );
                 }
                 panel
@@ -144,7 +144,7 @@ impl Render for RotateView {
                             },
                         ),
                     )
-                    .child(div().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(format!("= {degrees:+}°"))),
+                    .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(format!("= {degrees:+}°"))),
             )
             .child(Self::label("Pages to rotate (blank = all pages)"))
             .child(div().max_w(px(320.0)).child(range_input.clone()))

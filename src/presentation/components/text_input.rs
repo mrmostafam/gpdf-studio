@@ -244,7 +244,7 @@ impl Element for TextElement {
         let run = TextRun {
             len: display.len(),
             font: style.font(),
-            color: if empty { rgb(Theme::TEXT_MUTED).into() } else { style.color },
+            color: if empty { rgb(Theme::text_muted()).into() } else { style.color },
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -257,7 +257,7 @@ impl Element for TextElement {
                     point(bounds.left() + line.x_for_index(dcur), bounds.top()),
                     size(px(2.), bounds.bottom() - bounds.top()),
                 ),
-                rgb(Theme::ACCENT),
+                rgb(Theme::accent()),
             )
         });
         PrepaintState { line: Some(line), cursor }
@@ -292,9 +292,9 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::paste))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .cursor(gpui::CursorStyle::IBeam)
-            .bg(rgb(Theme::PANEL_BG))
+            .bg(rgb(Theme::panel_bg()))
             .border_1()
-            .border_color(rgb(Theme::BORDER))
+            .border_color(rgb(Theme::border()))
             .rounded_md()
             .px_3()
             .py_2()

@@ -54,7 +54,7 @@ impl EncryptView {
     }
 
     fn label(text: &str) -> gpui::Div {
-        div().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(text.to_string())
+        div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
     }
 
     fn permissions(&self) -> Permissions {
@@ -97,15 +97,15 @@ impl EncryptView {
         let mut panel = Theme::panel();
         panel = match &self.status {
             Status::Idle => panel.child(
-                div().text_color(rgb(Theme::TEXT_MUTED))
+                div().text_color(rgb(Theme::text_muted()))
                     .child("Sets AES-256 encryption on a copy — the original is never modified."),
             ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::TEXT)).child("Encrypting…")),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Encrypting…")),
             Status::Done(report) => {
                 panel = panel
                     .child(div().text_color(rgb(0x46a758)).child("Encryption complete (AES-256)"))
                     .child(
-                        div().mt_1().text_sm().text_color(rgb(Theme::TEXT_MUTED))
+                        div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
                             .child(format!("Saved to {}", report.output.display())),
                     );
                 for w in &report.warnings {
@@ -119,7 +119,7 @@ impl EncryptView {
                 panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
                 if let Some(d) = details {
                     panel = panel.child(
-                        div().mt_2().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(d.clone()),
+                        div().mt_2().text_sm().text_color(rgb(Theme::text_muted())).child(d.clone()),
                     );
                 }
                 panel
@@ -146,7 +146,7 @@ impl Render for EncryptView {
         let running = matches!(self.status, Status::Running);
 
         let strength = if user_len == 0 {
-            div().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child("Leave empty to open without a password.")
+            div().text_sm().text_color(rgb(Theme::text_muted())).child("Leave empty to open without a password.")
         } else if user_len < 8 {
             div().text_sm().text_color(rgb(0xf5b83d)).child("Weak password — use at least 8 characters.")
         } else {

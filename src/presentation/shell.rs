@@ -28,6 +28,12 @@ impl ShellView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         // Composition root: persisted QPDF path (if any) → shared engine handle.
         let settings = config::load();
+        crate::presentation::i18n::set_lang(if settings.lang.as_deref() == Some("ar") {
+            crate::presentation::i18n::Lang::Ar
+        } else {
+            crate::presentation::i18n::Lang::En
+        });
+        Theme::set_dark(settings.theme.as_deref() != Some("light"));
         let engine: Option<Arc<dyn PdfEngine>> = QpdfEngine::new(
             settings.qpdf_path.as_deref(),
             Arc::new(StdRunner),
@@ -56,19 +62,19 @@ impl ShellView {
             .flex_1()
             .p_4()
             .rounded_md()
-            .bg(rgb(Theme::PANEL_BG))
+            .bg(rgb(Theme::panel_bg()))
             .border_1()
-            .border_color(rgb(Theme::BORDER))
+            .border_color(rgb(Theme::border()))
             .cursor_pointer()
-            .hover(|s| s.border_color(rgb(Theme::ACCENT)))
+            .hover(|s| s.border_color(rgb(Theme::accent())))
             .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                 entity.update(cx, |view, cx| {
                     view.tool = tool;
                     cx.notify();
                 });
             })
-            .child(div().text_color(rgb(Theme::TEXT)).child(tool.title()))
-            .child(div().mt_1().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(tool.description()))
+            .child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tool_title(tool)))
+            .child(div().mt_1().text_sm().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tool_description(tool)))
     }
 
     fn home(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -96,16 +102,16 @@ impl ShellView {
             .py_2()
             .rounded_md()
             .cursor_pointer()
-            .bg(if selected { rgb(Theme::PANEL_BG) } else { rgb(Theme::SIDEBAR_BG) })
-            .text_color(if selected { rgb(Theme::TEXT) } else { rgb(Theme::TEXT_MUTED) })
-            .hover(|s| s.bg(rgb(Theme::PANEL_BG)))
+            .bg(if selected { rgb(Theme::panel_bg()) } else { rgb(Theme::sidebar_bg()) })
+            .text_color(if selected { rgb(Theme::text()) } else { rgb(Theme::text_muted()) })
+            .hover(|s| s.bg(rgb(Theme::panel_bg())))
             .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                 entity.update(cx, |view, cx| {
                     view.tool = tool;
                     cx.notify();
                 });
             })
-            .child(tool.title())
+            .child(crate::presentation::i18n::tool_title(tool))
     }
 
     fn workspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -113,8 +119,8 @@ impl ShellView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(div().text_2xl().text_color(rgb(Theme::TEXT)).child(self.tool.title()))
-            .child(div().text_color(rgb(Theme::TEXT_MUTED)).child(self.tool.description()));
+            .child(div().text_2xl().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tool_title(self.tool)))
+            .child(div().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tool_description(self.tool)));
 
         if self.tool == Tool::Home {
             page = page.child(self.home(cx));
@@ -150,21 +156,24 @@ impl Render for ShellView {
             .iter()
             .map(|t| Self::sidebar_item(entity.clone(), *t, *t == self.tool))
             .collect();
-        Theme::app_bg()
-            .flex()
-            .flex_row()
-            .child(
+        let root = Theme::app_bg().flex();
+        let root = if crate::presentation::i18n::is_ar() {
+            root.flex_row_reverse()
+        } else {
+            root.flex_row()
+        };
+        root.child(
                 div()
                     .w(px(230.0))
                     .h_full()
-                    .bg(rgb(Theme::SIDEBAR_BG))
+                    .bg(rgb(Theme::sidebar_bg()))
                     .border_r_1()
-                    .border_color(rgb(Theme::BORDER))
+                    .border_color(rgb(Theme::border()))
                     .p_4()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_lg().text_color(rgb(Theme::TEXT)).mb_4().child("GPDF Studio"))
+                    .child(div().text_lg().text_color(rgb(Theme::text())).mb_4().child("GPDF Studio"))
                     .children(nav_items),
             )
             .child(div().flex_1().p_8().child(self.workspace(cx)))
