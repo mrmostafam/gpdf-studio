@@ -1,0 +1,21 @@
+# GPDF Studio — Architecture
+
+Clean Architecture in a single binary crate; dependencies point inward.
+
+```
+main.rs            composition root: logging + GPUI app wiring
+domain/            pure models & rules (no GPUI, no processes)
+  error.rs         AppError: user message + expandable technical details
+  operation.rs     Operation enum (pure data), permissions, object-stream mode
+  page_range.rs    QPDF page-range parse/validate/render (+ unit tests)
+application/       use cases over traits (PdfEngine, FileStore) — Phase 3+
+infrastructure/    QPDF locator/runner/command builders, config, logging, platform
+presentation/      GPUI shell, sidebar, components, theme tokens, per-tool views
+```
+
+Rules:
+
+- Presentation never builds QPDF arguments or touches `std::process`.
+- Passwords travel via `@argfile` / `--password-file` temp files — never argv, never logs (redacted via `infrastructure::logging::redact`).
+- GPUI pinned exact (`=0.3.0`); presentation isolated so upstream churn stays contained.
+- Files ≤ ~200 lines; split by responsibility.

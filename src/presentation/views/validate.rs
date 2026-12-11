@@ -1,0 +1,159 @@
+use std::path::PathBuf;
+
+use gpui::{div, prelude::*, px, rgb, Context, Render, Task, Window};
+
+use crate::application::{validate, EngineHandle};
+use crate::domain::error::AppError;
+use crate::domain::validate::{ValidationReport, ValidationStatus};
+use crate::presentation::components::button::button;
+use crate::presentation::components::file_row::file_row;
+use crate::presentation::theme::Theme;
+
+enum Status {
+    Idle,
+    Running,
+    Done(ValidationReport),
+    Failed { message: String, details: Option<String> },
+}
+
+/// Validate PDF tool: pick a file, run `qpdf --check` (async), show verdict.
+pub struct ValidateView {
+    engine: EngineHandle,
+    picked: Option<PathBuf>,
+    status: Status,
+    task: Option<Task<()>>,
+}
+
+const MAX_LINES: usize = 40;
+
+impl ValidateView {
+    pub fn new(engine: EngineHandle) -> Self {
+        Self { engine, picked: None, status: Status::Idle, task: None }
+    }
+
+    fn status_panel(&self) -> gpui::Div {
+        let mut panel = Theme::panel();
+        panel = match &self.status {
+            Status::Idle => panel.child(
+                div().text_color(rgb(Theme::TEXT_MUTED)).child("Choose a PDF file, then click Validate."),
+            ),
+            Status::Running => panel.child(div().text_color(rgb(Theme::TEXT)).child("Validating…")),
+            Status::Done(report) => {
+                let (color, heading) = match report.status {
+                    ValidationStatus::Clean => (0x46a758, ValidationStatus::Clean.label()),
+                    ValidationStatus::Warnings => (0xf5b83d, ValidationStatus::Warnings.label()),
+                    ValidationStatus::Errors => (0xe5484d, ValidationStatus::Errors.label()),
+                };
+                panel = panel.child(div().text_color(rgb(color)).child(heading));
+                for line in report.messages.iter().take(MAX_LINES) {
+                    panel = panel.child(
+                        div().mt_1().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(line.clone()),
+                    );
+                }
+                if report.messages.len() > MAX_LINES {
+                    panel = panel.child(
+                        div().mt_2().text_sm().text_color(rgb(Theme::TEXT_MUTED))
+                            .child(format!("…and {} more lines", report.messages.len() - MAX_LINES)),
+                    );
+                }
+                panel
+            }
+            Status::Failed { message, details } => {
+                panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
+                if let Some(d) = details {
+                    panel = panel.child(
+                        div().mt_2().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(d.clone()),
+                    );
+                }
+                panel
+            }
+        };
+        panel
+    }
+}
+
+impl Render for ValidateView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        let browse_entity = cx.entity();
+        let engine = self.engine.lock().unwrap().clone();
+        let picked = self.picked.clone();
+        let running = matches!(self.status, Status::Running);
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .max_w(px(640.0))
+            .child(file_row(
+                "PDF file",
+                self.picked.as_ref(),
+                "No file selected",
+                move |_, _, cx| {
+                    if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                        browse_entity.update(cx, |v, cx| {
+                            v.picked = Some(p);
+                            v.status = Status::Idle;
+                            cx.notify();
+                        });
+                    }
+                },
+            ))
+            .child(
+                div().flex().flex_row().gap_3().items_center().child(
+                    button(
+                        "validate",
+                        if running { "Validating…" } else { "Validate PDF" },
+                        true,
+                        move |_, _, cx| {
+                            let Some(path) = picked.clone() else {
+                                entity.update(cx, |v, cx| {
+                                    v.status = Status::Failed {
+                                        message: "Choose a PDF file first.".into(),
+                                        details: None,
+                                    };
+                                    cx.notify();
+                                });
+                                return;
+                            };
+                            let Some(engine) = engine.clone() else {
+                                entity.update(cx, |v, cx| {
+                                    v.status = Status::Failed {
+                                        message: AppError::QpdfNotFound.user_message(),
+                                        details: None,
+                                    };
+                                    cx.notify();
+                                });
+                                return;
+                            };
+                            let work = cx.background_executor().spawn(async move {
+                                validate(engine.as_ref(), &path)
+                            });
+                            let entity2 = entity.clone();
+                            entity.update(cx, |v, cx| {
+                                v.status = Status::Running;
+                                v.task = Some(cx.spawn(async move |_, cx| {
+                                    let result = work.await;
+                                    cx.update(|cx| {
+                                        entity2.update(cx, |v, cx| {
+                                            v.status = match result {
+                                                Ok(report) => Status::Done(report),
+                                                Err(e) => Status::Failed {
+                                                    message: e.user_message(),
+                                                    details: e.details().map(str::to_owned),
+                                                },
+                                            };
+                                            v.task = None;
+                                            cx.notify();
+                                        });
+                                    });
+                                }));
+                                cx.notify();
+                            });
+                        },
+                    ),
+                ),
+            )
+            .child(self.status_panel())
+    }
+}

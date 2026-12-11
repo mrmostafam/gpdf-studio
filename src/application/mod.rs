@@ -1,0 +1,21 @@
+pub mod decrypt;
+pub mod encrypt;
+pub mod engine;
+pub mod info;
+pub mod merge;
+pub mod optimize;
+pub mod organize;
+pub mod rotate;
+pub mod split;
+pub mod validate;
+
+pub use decrypt::{decrypt_pdf, DecryptReport};
+pub use optimize::{optimize_pdf, OptimizeReport};
+pub use encrypt::{encrypt_pdf, EncryptReport};
+pub use engine::{engine_handle, EngineHandle, PdfEngine, ProcessOutput};
+pub use info::{get_info, get_info_with_password};
+pub use merge::{merge_pdfs, MergeReport};
+pub use organize::{organize_pdf, OrganizeReport};
+pub use rotate::{rotate_pdf, RotateReport};
+pub use split::{split_pdf, SplitReport};
+pub use validate::validate;

@@ -1,0 +1,233 @@
+use std::path::PathBuf;
+
+use gpui::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
+
+use crate::application::{merge_pdfs, MergeReport, EngineHandle};
+use crate::domain::error::AppError;
+use crate::presentation::components::button::button;
+use crate::presentation::theme::Theme;
+
+enum Status {
+    Idle,
+    Running,
+    Done(MergeReport),
+    Failed { message: String, details: Option<String> },
+}
+
+/// Merge PDF tool: ordered file list, output picker, async merge.
+pub struct MergeView {
+    engine: EngineHandle,
+    files: Vec<PathBuf>,
+    output: Option<PathBuf>,
+    status: Status,
+    task: Option<Task<()>>,
+}
+
+impl MergeView {
+    pub fn new(engine: EngineHandle) -> Self {
+        Self { engine, files: Vec::new(), output: None, status: Status::Idle, task: None }
+    }
+
+    fn file_row(entity: Entity<Self>, index: usize, path: PathBuf, first: bool, last: bool) -> impl IntoElement {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "?".into());
+        let dir = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+        let up_entity = entity.clone();
+        let down_entity = entity.clone();
+        let rm_entity = entity.clone();
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .bg(rgb(Theme::PANEL_BG))
+            .border_1()
+            .border_color(rgb(Theme::BORDER))
+            .child(div().w(px(28.0)).text_color(rgb(Theme::TEXT_MUTED)).child(format!("{}", index + 1)))
+            .child(
+                div().flex_1().flex().flex_col()
+                    .child(div().text_color(rgb(Theme::TEXT)).child(name))
+                    .child(div().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(dir)),
+            )
+            .when(!first, |r| {
+                r.child(button(format!("up-{index}"), "Up", false, move |_, _, cx| {
+                    up_entity.update(cx, |v, cx| {
+                        v.files.swap(index - 1, index);
+                        cx.notify();
+                    });
+                }))
+            })
+            .when(!last, |r| {
+                r.child(button(format!("down-{index}"), "Down", false, move |_, _, cx| {
+                    down_entity.update(cx, |v, cx| {
+                        v.files.swap(index, index + 1);
+                        cx.notify();
+                    });
+                }))
+            })
+            .child(button(format!("rm-{index}"), "Remove", false, move |_, _, cx| {
+                rm_entity.update(cx, |v, cx| {
+                    v.files.remove(index);
+                    cx.notify();
+                });
+            }))
+    }
+
+    fn status_panel(&self) -> gpui::Div {
+        let mut panel = Theme::panel();
+        panel = match &self.status {
+            Status::Idle => panel.child(
+                div().text_color(rgb(Theme::TEXT_MUTED))
+                    .child("Add at least two PDFs, choose an output file, then click Merge."),
+            ),
+            Status::Running => panel.child(div().text_color(rgb(Theme::TEXT)).child("Merging…")),
+            Status::Done(report) => {
+                let pages = report.pages.map(|n| format!(" — {n} pages")).unwrap_or_default();
+                panel
+                    .child(div().text_color(rgb(0x46a758)).child("Merge complete"))
+                    .child(
+                        div().mt_1().text_sm().text_color(rgb(Theme::TEXT_MUTED))
+                            .child(format!(
+                                "{} files → {}{}",
+                                report.input_count,
+                                report.output.display(),
+                                pages
+                            )),
+                    )
+            }
+            Status::Failed { message, details } => {
+                panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
+                if let Some(d) = details {
+                    panel = panel.child(
+                        div().mt_2().text_sm().text_color(rgb(Theme::TEXT_MUTED)).child(d.clone()),
+                    );
+                }
+                panel
+            }
+        };
+        panel
+    }
+}
+
+impl Render for MergeView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        let add_entity = cx.entity();
+        let out_entity = cx.entity();
+        let engine = self.engine.lock().unwrap().clone();
+        let files = self.files.clone();
+        let output = self.output.clone();
+        let running = matches!(self.status, Status::Running);
+        let last = self.files.len().saturating_sub(1);
+
+        let rows: Vec<_> = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, p)| Self::file_row(entity.clone(), i, p.clone(), i == 0, i == last))
+            .collect();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .max_w(px(640.0))
+            .child(
+                div().flex().flex_row().gap_3().items_center()
+                    .child(button("merge-add", "Add PDFs…", false, move |_, _, cx| {
+                        if let Some(picked) = rfd::FileDialog::new()
+                            .add_filter("PDF", &["pdf"])
+                            .pick_files()
+                        {
+                            add_entity.update(cx, |v, cx| {
+                                v.files.extend(picked);
+                                v.status = Status::Idle;
+                                cx.notify();
+                            });
+                        }
+                    }))
+                    .child(
+                        div().text_sm().text_color(rgb(Theme::TEXT_MUTED))
+                            .child(format!("{} file(s) selected", self.files.len())),
+                    ),
+            )
+            .children(rows)
+            .child(
+                div().flex().flex_row().gap_3().items_center()
+                    .child(button("merge-output", "Choose Output…", false, move |_, _, cx| {
+                        if let Some(p) = rfd::FileDialog::new()
+                            .add_filter("PDF", &["pdf"])
+                            .set_file_name("merged.pdf")
+                            .save_file()
+                        {
+                            out_entity.update(cx, |v, cx| {
+                                v.output = Some(p);
+                                cx.notify();
+                            });
+                        }
+                    }))
+                    .child(
+                        div().text_color(rgb(Theme::TEXT_MUTED))
+                            .child(output.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "No output chosen".into())),
+                    ),
+            )
+            .child(
+                div().flex().flex_row().gap_3().items_center().child(
+                    button(
+                        "merge-run",
+                        if running { "Merging…" } else { "Merge PDFs" },
+                        true,
+                        move |_, _, cx| {
+                            let fail = |entity: &Entity<Self>, cx: &mut gpui::App, msg: String, details: Option<String>| {
+                                entity.update(cx, |v, cx| {
+                                    v.status = Status::Failed { message: msg, details };
+                                    cx.notify();
+                                });
+                            };
+                            if files.len() < 2 {
+                                fail(&entity, cx, "Choose at least two PDF files to merge.".into(), None);
+                                return;
+                            }
+                            let Some(output) = output.clone() else {
+                                fail(&entity, cx, "Choose an output file first.".into(), None);
+                                return;
+                            };
+                            let Some(engine) = engine.clone() else {
+                                fail(&entity, cx, AppError::QpdfNotFound.user_message(), None);
+                                return;
+                            };
+                            let files = files.clone();
+                            let output = output.clone();
+                            let work = cx.background_executor().spawn(async move {
+                                merge_pdfs(engine.as_ref(), files, output)
+                            });
+                            let entity2 = entity.clone();
+                            entity.update(cx, |v, cx| {
+                                v.status = Status::Running;
+                                v.task = Some(cx.spawn(async move |_, cx| {
+                                    let result = work.await;
+                                    cx.update(|cx| {
+                                        entity2.update(cx, |v, cx| {
+                                            v.status = match result {
+                                                Ok(report) => Status::Done(report),
+                                                Err(e) => Status::Failed {
+                                                    message: e.user_message(),
+                                                    details: e.details().map(str::to_owned),
+                                                },
+                                            };
+                                            v.task = None;
+                                            cx.notify();
+                                        });
+                                    });
+                                }));
+                                cx.notify();
+                            });
+                        },
+                    ),
+                ),
+            )
+            .child(self.status_panel())
+    }
+}

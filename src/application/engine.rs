@@ -1,0 +1,26 @@
+use crate::domain::error::AppResult;
+use crate::domain::operation::Operation;
+
+/// Result of one QPDF run. Exit 3 (warnings only) is still `Ok` — warnings
+/// live in `stderr` for the UI to display. Secrets are already redacted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessOutput {
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Shared, replaceable engine handle. Settings swaps the inner engine
+/// (e.g. after changing the QPDF path) without recreating views.
+pub type EngineHandle = std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<dyn PdfEngine>>>>;
+
+pub fn engine_handle(engine: Option<std::sync::Arc<dyn PdfEngine>>) -> EngineHandle {
+    std::sync::Arc::new(std::sync::Mutex::new(engine))
+}
+
+/// DIP boundary: use cases depend on this trait, never on `std::process`.
+pub trait PdfEngine: Send + Sync {
+    fn run(&self, op: &Operation) -> AppResult<ProcessOutput>;
+    fn version(&self) -> (u32, u32, u32);
+    fn executable(&self) -> &std::path::Path;
+}
