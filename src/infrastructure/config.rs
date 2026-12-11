@@ -12,6 +12,9 @@ pub struct Settings {
     /// "dark" (default) or "light".
     #[serde(default)]
     pub theme: Option<String>,
+    /// Follow the Windows system accent color instead of the brand violet.
+    #[serde(default)]
+    pub accent_system: Option<bool>,
 }
 
 fn settings_path() -> Option<PathBuf> {

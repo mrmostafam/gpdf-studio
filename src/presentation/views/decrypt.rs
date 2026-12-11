@@ -131,9 +131,15 @@ impl Render for DecryptView {
                     }
                 },
             )))
+            .child(
+                Theme::panel()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
             .child(Self::label(&crate::presentation::i18n::tr("Password", "كلمة المرور")))
             .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(password_input.clone()))
             .child(div().flex().flex_row().gap_3().items_center().child(Self::label(&crate::presentation::i18n::tr("Also remove restrictions from signed files", "إزالة قيود الملفات الموقعة أيضًا"))).child(button("decrypt-rr", if self.remove_restrictions { crate::presentation::i18n::tr("On", "مفعّل") } else { crate::presentation::i18n::tr("Off", "معطّل") }, self.remove_restrictions, move |_, _, cx| { rr_entity.update(cx, |v, cx| { v.remove_restrictions = !v.remove_restrictions; cx.notify(); }); })))
+            )
             .child(file_row(
                 &crate::presentation::i18n::tr("Output file", "ملف الإخراج"),
                 self.output.as_ref(),

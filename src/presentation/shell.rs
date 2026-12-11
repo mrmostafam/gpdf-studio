@@ -16,25 +16,6 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 
 /// Lucide icon per tool (gpui-kit-assets catalog).
-fn tool_icon(tool: Tool) -> Icon {
-    Icon::new(match tool {
-        Tool::Home => IconName::House,
-        Tool::Merge => IconName::Merge,
-        Tool::Split => IconName::Split,
-        Tool::Extract => IconName::Scissors,
-        Tool::Organize => IconName::Layers,
-        Tool::Attachments => IconName::Paperclip,
-        Tool::Overlay => IconName::Stamp,
-        Tool::Rotate => IconName::RotateCw,
-        Tool::Encrypt => IconName::Lock,
-        Tool::Decrypt => IconName::LockOpen,
-        Tool::Optimize => IconName::Gauge,
-        Tool::Info => IconName::Info,
-        Tool::Validate => IconName::ShieldCheck,
-        Tool::DeepInspect => IconName::FileSearch,
-        Tool::Settings => IconName::Settings,
-    })
-}
 use crate::presentation::state::Tool;
 use crate::presentation::theme::Theme;
 use crate::presentation::views::{
@@ -87,7 +68,7 @@ pub struct ShellView {
     sidebar_scroll: ScrollHandle,
     show_palette: bool,
     palette_input: Entity<TextInput>,
-    saved_bounds: Option<gpui_kit::Bounds<gpui_kit::Pixels>>,
+    pub(crate) saved_bounds: Option<gpui_kit::Bounds<gpui_kit::Pixels>>,
     info_view: Entity<InfoView>,
     validate_view: Entity<ValidateView>,
     merge_view: Entity<MergeView>,
@@ -118,6 +99,7 @@ impl ShellView {
         if let Some(c) = Theme::detect_system_accent() {
             Theme::set_system_accent(Some(c));
         }
+        Theme::set_follow_system_accent(settings.accent_system.unwrap_or(false));
         let engine: Option<Arc<dyn PdfEngine>> = QpdfEngine::new(
             settings.qpdf_path.as_deref(),
             Arc::new(StdRunner),
@@ -175,7 +157,7 @@ impl ShellView {
         }
     }
 
-    fn navigate(&mut self, tool: Tool) {
+    pub(crate) fn navigate(&mut self, tool: Tool) {
         self.tool = tool;
         self.scroll_handle.set_offset(Point::default());
     }
@@ -219,7 +201,7 @@ impl ShellView {
             .collect()
     }
 
-    fn on_toggle_palette(&mut self, _: &TogglePalette, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_toggle_palette(&mut self, _: &TogglePalette, window: &mut Window, cx: &mut Context<Self>) {
         self.show_palette = !self.show_palette;
         if self.show_palette {
             let handle = self.palette_input.read(cx).handle().clone();
@@ -279,7 +261,7 @@ impl ShellView {
         div()
             .absolute()
             .inset_0()
-            .bg(gpui_kit::rgba(0x00000059))
+            .bg(gpui_kit::rgba(0x59000000))
             .on_mouse_up(MouseButton::Left, {
                 let e = entity.clone();
                 move |_, _, cx| {
@@ -317,202 +299,6 @@ impl ShellView {
             )
     }
 
-    fn tool_card(entity: Entity<Self>, tool: Tool, index: usize) -> impl IntoElement {
-        div()
-            .id(format!("home-{}", tool.title()))
-            .flex_1()
-            .h(px(136.0))
-            .p_4()
-            .rounded_md()
-            .bg(rgb(Theme::panel_bg()))
-            .border_1()
-            .border_color(rgb(Theme::border()))
-            .cursor_pointer()
-            .hover(|s| s.border_color(rgb(Theme::accent())).shadow_md())
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                entity.update(cx, |view, cx| {
-                    view.navigate(tool);
-                    cx.notify();
-                });
-            })
-            .child(
-                div().flex().flex_row().items_center()
-                    .child(
-                        div().w(px(36.0)).h(px(36.0)).rounded_lg()
-                            .bg(rgb(Theme::hover_bg()))
-                            .flex().items_center().justify_center()
-                            .child(tool_icon(tool).size(px(20.0)).text_color(rgb(Theme::accent()))),
-                    )
-                    .child(div().flex_1())
-                    .child(div().text_color(rgb(Theme::text_muted())).child(if crate::presentation::i18n::is_ar() { "←" } else { "→" })),
-            )
-            .child(div().mt_2().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tool_title(tool)))
-            .child(div().mt_1().text_sm().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tool_description(tool)))
-    }
-
-    fn home(&self, cx: &mut Context<Self>, cols: usize) -> gpui_kit::Div {
-        let entity = cx.entity();
-        let qpdf_big = {
-            let guard = self.engine.lock().unwrap();
-            match guard.as_ref() {
-                Some(e) => {
-                    let v = e.version();
-                    format!("{}.{}.{}", v.0, v.1, v.2)
-                }
-                None => "—".to_string(),
-            }
-        };
-        let stat = |big: String, label: String, icon: Icon| {
-            div()
-                .flex_1()
-                .px_4()
-                .py_4()
-                .flex()
-                .flex_col()
-                .child(
-                    div().flex().flex_row().items_center().gap_2()
-                        .child(icon.size(px(18.0)).text_color(rgb(Theme::accent())))
-                        .child(div().text_xl().text_color(rgb(Theme::text())).child(big)),
-                )
-                .child(div().mt_1().text_sm().text_color(rgb(Theme::text_muted())).child(label))
-        };
-        let divider = || div().w(px(1.0)).my_3().bg(rgb(Theme::border()));
-        let mut root = div().flex().flex_col().gap_5().w_full().child(
-            div()
-                .flex()
-                .flex_row()
-                .rounded_lg()
-                .bg(rgb(Theme::panel_bg()))
-                .border_1()
-                .border_color(rgb(Theme::border()))
-                .shadow_sm()
-                .child(stat(qpdf_big, crate::presentation::i18n::tr("QPDF version", "إصدار QPDF"), Icon::new(IconName::FileText)))
-                .child(divider())
-                .child(stat("13".into(), crate::presentation::i18n::tr("PDF tools", "أداة PDF"), Icon::new(IconName::LayoutGrid)))
-                .child(divider())
-                .child(stat("AES-256".into(), crate::presentation::i18n::tr("Encryption", "التشفير"), Icon::new(IconName::Lock))),
-        );
-        let groups: [(&str, &str, &[Tool]); 3] = [
-            (
-                "CREATE",
-                "إنشاء",
-                &[Tool::Merge, Tool::Split, Tool::Extract, Tool::Organize, Tool::Attachments, Tool::Overlay],
-            ),
-            ("PROTECT & OPTIMIZE", "حماية وتحسين", &[Tool::Encrypt, Tool::Decrypt, Tool::Optimize]),
-            ("INSPECT", "فحص", &[Tool::Info, Tool::Validate, Tool::DeepInspect]),
-        ];
-        let mut index = 0usize;
-        for (en, ar, group_tools) in groups {
-            let mut section = div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(Theme::text_muted()))
-                        .child(crate::presentation::i18n::tr(en, ar)),
-                );
-            for row in group_tools.chunks(cols.max(1)) {
-                let mut r = div().flex().flex_row().gap_3();
-                for t in row {
-                    r = r.child(Self::tool_card(entity.clone(), *t, index));
-                    index += 1;
-                }
-                section = section.child(r);
-            }
-            root = root.child(section);
-        }
-        root
-    }
-
-    fn sidebar_item(entity: Entity<Self>, tool: Tool, selected: bool, compact: bool) -> impl IntoElement {
-        let mut item = div()
-            .id(tool.title())
-            .py_2()
-            .rounded_md()
-            .cursor_pointer()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .bg(if selected { rgb(Theme::panel_bg()) } else { rgb(Theme::sidebar_bg()) })
-            .text_color(if selected { rgb(Theme::text()) } else { rgb(Theme::text_muted()) })
-            .hover(|s| s.bg(rgb(Theme::hover_bg())))
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                entity.update(cx, |view, cx| {
-                    view.navigate(tool);
-                    cx.notify();
-                });
-            });
-        if compact {
-            item = item
-                .justify_center()
-                .px_0()
-                .child(
-                    div()
-                        .w(px(32.0))
-                        .h(px(32.0))
-                        .rounded_md()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(if selected { rgb(Theme::accent_tint()) } else { rgb(Theme::sidebar_bg()) })
-                        .child(
-                            tool_icon(tool)
-                                .size(px(18.0))
-                                .text_color(rgb(if selected { Theme::accent() } else { Theme::text_muted() })),
-                        ),
-                );
-        } else {
-            item = item
-                .px_3()
-                .child(
-                    div()
-                        .w(px(28.0))
-                        .h(px(28.0))
-                        .rounded_md()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(if selected { rgb(Theme::accent_tint()) } else { rgb(Theme::sidebar_bg()) })
-                        .child(
-                            tool_icon(tool)
-                                .size(px(16.0))
-                                .text_color(rgb(if selected { Theme::accent() } else { Theme::text_muted() })),
-                        ),
-                )
-                .child(crate::presentation::i18n::tool_title(tool));
-        }
-        item
-    }
-
-    fn chip(entity: Entity<Self>, tool: Tool, selected: bool) -> impl IntoElement {
-        div()
-            .id(format!("chip-{}", tool.title()))
-            .px_3()
-            .py_1()
-            .rounded_full()
-            .cursor_pointer()
-            .flex_none()
-            .bg(if selected { rgb(Theme::accent()) } else { rgb(Theme::panel_bg()) })
-            .border_1()
-            .border_color(if selected { rgb(Theme::accent()) } else { rgb(Theme::border()) })
-            .text_color(if selected { rgb(0xffffff) } else { rgb(Theme::text_muted()) })
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                entity.update(cx, |view, cx| {
-                    view.navigate(tool);
-                    cx.notify();
-                });
-            })
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .child(tool_icon(tool).size(px(14.0)).text_color(rgb(if selected { 0xffffff } else { Theme::text_muted() })))
-            .child(crate::presentation::i18n::tool_title(tool))
-    }
-
     fn workspace(&self, cx: &mut Context<Self>, cols: usize) -> impl IntoElement {
         let mut page = div()
             .relative()
@@ -525,7 +311,7 @@ impl ShellView {
             .child(div().h(px(1.0)).w_full().bg(rgb(Theme::border())));
 
         page = match self.tool {
-            Tool::Home => page.child(self.home(cx, cols)),
+            Tool::Home => page.child(crate::presentation::home::home(cx.entity(), &self.engine, cols)),
             Tool::Info => page.child(self.info_view.clone()),
             Tool::Validate => page.child(self.validate_view.clone()),
             Tool::Merge => page.child(self.merge_view.clone()),
@@ -591,106 +377,6 @@ impl ShellView {
                 cx.notify();
             });
         }
-    }
-
-    fn titlebar(&self, entity: Entity<Self>) -> impl IntoElement {
-        let mut bar = div()
-            .h(px(40.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .px_3()
-            .gap_3()
-            .bg(rgb(Theme::sidebar_bg()))
-            .border_b_1()
-            .border_color(rgb(Theme::border()));
-        if crate::presentation::i18n::is_ar() {
-            bar = bar.flex_row_reverse();
-        }
-        bar.child(
-                div()
-                    .w(px(24.0))
-                    .h(px(24.0))
-                    .rounded_md()
-                    .bg(rgb(Theme::accent()))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(rgb(0xffffff))
-                    .child("G"),
-            )
-            .child(div().text_sm().text_color(rgb(Theme::text())).child("GPDF Studio"))
-            .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
-            .child(
-                div().id("win-search").w(px(300.0)).px_3().py_1().rounded_full().cursor_pointer()
-                    .flex().flex_row().items_center().gap_1()
-                    .border_1().border_color(rgb(Theme::border()))
-                    .text_xs().text_color(rgb(Theme::text_muted()))
-                    .hover(|s| s.bg(rgb(Theme::hover_bg())))
-                    .on_mouse_up(MouseButton::Left, {
-                        let entity = entity.clone();
-                        move |_, window, cx| {
-                            entity.update(cx, |v, cx| {
-                                v.on_toggle_palette(&TogglePalette, window, cx);
-                            });
-                        }
-                    })
-                    .child(Icon::new(IconName::Search).size(px(12.0)).text_color(rgb(Theme::text_muted())))
-                    .child("Search tools")
-                    .child(div().flex_1())
-                    .child(div().text_xs().text_color(rgb(Theme::text_muted())).child("Ctrl+K")),
-            )
-            .child(
-                div().id("win-min").h_full().px_4().cursor_pointer()
-                    .flex().flex_row().items_center()
-                    .window_control_area(WindowControlArea::Min)
-                    .text_color(rgb(Theme::text_muted()))
-                    .hover(|s| s.bg(rgb(Theme::hover_bg())).text_color(rgb(Theme::text())))
-                    .on_mouse_up(MouseButton::Left, |_, window, _| window.minimize_window())
-                    .child(Icon::new(IconName::Minus).size(px(16.0)).text_color(rgb(Theme::text_muted()))),
-            )
-            .child(
-                div().id("win-max").h_full().px_4().cursor_pointer()
-                    .flex().flex_row().items_center()
-                    .window_control_area(WindowControlArea::Max)
-                    .text_color(rgb(Theme::text_muted()))
-                    .hover(|s| s.bg(rgb(Theme::hover_bg())).text_color(rgb(Theme::text())))
-                    .on_mouse_up(MouseButton::Left, {
-                        let entity = entity.clone();
-                        move |_, window, cx| {
-                            // GPUI's Windows zoom() only ever maximizes; restore
-                            // ourselves via resize with the pre-maximize bounds.
-                            let was_maximized = window.is_maximized();
-                            let saved = if was_maximized {
-                                None
-                            } else {
-                                Some(window.bounds())
-                            };
-                            entity.update(cx, |view, cx| {
-                                if was_maximized {
-                                    if let Some(b) = view.saved_bounds {
-                                        window.resize(b.size);
-                                    }
-                                    view.saved_bounds = None;
-                                } else {
-                                    view.saved_bounds = saved;
-                                    window.zoom_window();
-                                }
-                                cx.notify();
-                            });
-                        }
-                    })
-                    .child(Icon::new(IconName::Square).size(px(16.0)).text_color(rgb(Theme::text_muted()))),
-            )
-            .child(
-                div().id("win-close").h_full().px_4().cursor_pointer()
-                    .flex().flex_row().items_center()
-                    .window_control_area(WindowControlArea::Close)
-                    .text_color(rgb(Theme::text_muted()))
-                    .hover(|s| s.bg(rgb(Theme::error())).text_color(rgb(0xffffff)))
-                    .on_mouse_up(MouseButton::Left, |_, _, cx| cx.quit())
-                    .child(Icon::new(IconName::X).size(px(16.0)).text_color(rgb(Theme::text_muted()))),
-            )
     }
 
     fn toasts_overlay(&self) -> impl IntoElement {
@@ -762,7 +448,7 @@ impl Render for ShellView {
                 );
             }
             prev_section = section;
-            nav_items.push(Self::sidebar_item(entity.clone(), t, t == self.tool, compact).into_any_element());
+            nav_items.push(crate::presentation::sidebar::sidebar_item(entity.clone(), t, t == self.tool, compact).into_any_element());
         }
 
         let qpdf_status = {
@@ -890,7 +576,7 @@ impl Render for ShellView {
                     .children(
                         Tool::ALL
                             .iter()
-                            .map(|t| Self::chip(entity.clone(), *t, *t == self.tool).into_any_element())
+                            .map(|t| crate::presentation::sidebar::chip(entity.clone(), *t, *t == self.tool).into_any_element())
                             .collect::<Vec<_>>(),
                     ),
             );
@@ -922,7 +608,7 @@ impl Render for ShellView {
                 .when(scrollbar.is_some(), |c| c.child(scrollbar.unwrap())),
         );
         row = row.child(main_col);
-        root.child(self.titlebar(entity.clone())).child(row)
+        root.child(crate::presentation::titlebar::titlebar(entity.clone())).child(row)
             .on_drop::<ExternalPaths>(Self::drop_handler(drop_entity))
             .when(self.show_palette, |r| r.child(self.palette_overlay(cx)))
             .when(!drain_toasts().is_empty(), |r| r.child(self.toasts_overlay()))

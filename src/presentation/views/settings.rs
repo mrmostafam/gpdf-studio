@@ -32,6 +32,15 @@ impl SettingsView {
             qpdf_path: self.chosen.clone(),
             lang: Some(if i18n::lang() == Lang::Ar { "ar" } else { "en" }.into()),
             theme: Some(if Theme::is_dark() { "dark" } else { "light" }.into()),
+            accent_system: Some(Theme::follows_system_accent()),
+        }
+    }
+
+    fn apply_accent(&mut self, follow: bool) {
+        Theme::set_follow_system_accent(follow);
+        match save_settings(&self.prefs()) {
+            Ok(()) => self.message = Some(i18n::tr("Saved.", "تم الحفظ.").into()),
+            Err(e) => self.message = Some(format!("Could not save settings: {e}")),
         }
     }
 
@@ -134,6 +143,18 @@ impl Render for SettingsView {
                     .child(button("theme-light", i18n::tr("Light", "فاتح"), !Theme::is_dark(), {
                         let entity = entity.clone();
                         move |_, _, cx| entity.update(cx, |v, cx| { v.apply_prefs(i18n::lang(), false); cx.notify(); })
+                    })),
+            )
+            .child(
+                div().flex().flex_row().gap_3().items_center()
+                    .child(Self::label(&i18n::tr("Accent", "لون التمييز")))
+                    .child(button("accent-brand", i18n::tr("Brand violet", "بنفسجي العلامة"), !Theme::follows_system_accent(), {
+                        let entity = entity.clone();
+                        move |_, _, cx| entity.update(cx, |v, cx| { v.apply_accent(false); cx.notify(); })
+                    }))
+                    .child(button("accent-system", i18n::tr("Windows accent", "لون ويندوز"), Theme::follows_system_accent(), {
+                        let entity = entity.clone();
+                        move |_, _, cx| entity.update(cx, |v, cx| { v.apply_accent(true); cx.notify(); })
                     })),
             )
             .child(file_row(

@@ -4,6 +4,7 @@ use gpui_kit::{div, rgb, Styled};
 
 static DARK: RwLock<bool> = RwLock::new(true);
 static ACCENT_OVERRIDE: RwLock<Option<u32>> = RwLock::new(None);
+static FOLLOW_SYSTEM_ACCENT: RwLock<bool> = RwLock::new(false);
 
 /// Premium theme tokens. Presentation-only; domain never sees these.
 /// Values switch live between dark (default) and light.
@@ -23,7 +24,7 @@ impl Theme {
     }
 
     pub fn bg() -> u32 {
-        Self::pick(0x101014, 0xf2f2f6)
+        Self::pick(0x0e0e13, 0xf2f2f6)
     }
     pub fn sidebar_bg() -> u32 {
         Self::pick(0x17171d, 0xe7e7ef)
@@ -35,10 +36,20 @@ impl Theme {
         Self::pick(0x343442, 0xd9d9e4)
     }
     pub fn accent() -> u32 {
-        if let Some(c) = *ACCENT_OVERRIDE.read().unwrap() {
-            return c;
+        if *FOLLOW_SYSTEM_ACCENT.read().unwrap() {
+            if let Some(c) = *ACCENT_OVERRIDE.read().unwrap() {
+                return c;
+            }
         }
         Self::pick(0x7c5cff, 0x6a4cff)
+    }
+
+    pub fn set_follow_system_accent(follow: bool) {
+        *FOLLOW_SYSTEM_ACCENT.write().unwrap() = follow;
+    }
+
+    pub fn follows_system_accent() -> bool {
+        *FOLLOW_SYSTEM_ACCENT.read().unwrap()
     }
 
     /// Override the accent (e.g. from the Windows system accent color).
@@ -74,9 +85,9 @@ impl Theme {
     pub fn hover_bg() -> u32 {
         Self::pick(0x2c2c3a, 0xe4e4f0)
     }
-    /// Accent color at ~18% alpha (RRGGBBAA) for selected tiles/chips.
+    /// Accent color at ~18% alpha (gpui rgba is AARRGGBB) for selected tiles.
     pub fn accent_tint() -> u32 {
-        (Self::accent() << 8) | 0x2e
+        0x2e00_0000 | (Self::accent() & 0x00ff_ffff)
     }
     pub fn success() -> u32 {
         0x46a758
