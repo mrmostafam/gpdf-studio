@@ -197,6 +197,23 @@ impl Render for MergeView {
                             .child(format!("{} file(s) selected", self.files.len())),
                     ),
             )
+            .when(self.files.is_empty(), |r| {
+                r.child(
+                    div()
+                        .w_full()
+                        .p_6()
+                        .rounded_lg()
+                        .border_1()
+                        .border_dashed()
+                        .border_color(rgb(Theme::accent()))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_1()
+                        .child(div().text_color(rgb(Theme::text())).child("Drop PDF files here"))
+                        .child(div().text_sm().text_color(rgb(Theme::text_muted())).child("or click Add PDFs above")),
+                )
+            })
             .children(rows)
             .child(
                 div().flex().flex_row().gap_3().items_center()

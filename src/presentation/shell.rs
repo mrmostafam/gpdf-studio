@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gpui::{div, prelude::*, px, rgb, Context, Entity, MouseButton, Render, Window};
 
-use crate::application::{engine_handle, PdfEngine};
+use crate::application::{engine_handle, EngineHandle, PdfEngine};
 use crate::infrastructure::config;
 use crate::infrastructure::qpdf::{QpdfEngine, StdRunner};
 use crate::presentation::state::Tool;
@@ -12,6 +12,7 @@ use crate::presentation::views::{AttachmentsView, DecryptView, EncryptView, Extr
 /// Root view: sidebar navigation + workspace.
 pub struct ShellView {
     tool: Tool,
+    engine: EngineHandle,
     info_view: Entity<InfoView>,
     validate_view: Entity<ValidateView>,
     merge_view: Entity<MergeView>,
@@ -47,6 +48,7 @@ impl ShellView {
         let handle = engine_handle(engine);
         Self {
             tool: Tool::Home,
+            engine: handle.clone(),
             info_view: cx.new(|cx| InfoView::new(cx, handle.clone())),
             validate_view: cx.new(|_| ValidateView::new(handle.clone())),
             merge_view: cx.new(|_| MergeView::new(handle.clone())),
@@ -64,7 +66,7 @@ impl ShellView {
         }
     }
 
-    fn tool_card(entity: Entity<Self>, tool: Tool) -> impl IntoElement {
+    fn tool_card(entity: Entity<Self>, tool: Tool, index: usize) -> impl IntoElement {
         div()
             .id(format!("home-{}", tool.title()))
             .flex_1()
@@ -81,7 +83,13 @@ impl ShellView {
                     cx.notify();
                 });
             })
-            .child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tool_title(tool)))
+            .child(
+                div().flex().flex_row().items_center()
+                    .child(div().text_sm().text_color(rgb(Theme::accent())).child(format!("{:02}", index + 1)))
+                    .child(div().flex_1())
+                    .child(div().text_color(rgb(Theme::text_muted())).child("→")),
+            )
+            .child(div().mt_2().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tool_title(tool)))
             .child(div().mt_1().text_sm().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tool_description(tool)))
     }
 
@@ -93,10 +101,10 @@ impl ShellView {
             .filter(|t| !matches!(t, Tool::Home | Tool::Settings))
             .collect();
         let mut grid = div().flex().flex_col().gap_3().max_w(px(900.0));
-        for row in tools.chunks(3) {
+        for (i, row) in tools.chunks(3).enumerate() {
             let mut r = div().flex().flex_row().gap_3();
-            for t in row {
-                r = r.child(Self::tool_card(entity.clone(), *t));
+            for (j, t) in row.iter().enumerate() {
+                r = r.child(Self::tool_card(entity.clone(), *t, i * 3 + j));
             }
             grid = grid.child(r);
         }
@@ -110,15 +118,26 @@ impl ShellView {
             .py_2()
             .rounded_md()
             .cursor_pointer()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
             .bg(if selected { rgb(Theme::panel_bg()) } else { rgb(Theme::sidebar_bg()) })
             .text_color(if selected { rgb(Theme::text()) } else { rgb(Theme::text_muted()) })
-            .hover(|s| s.bg(rgb(Theme::panel_bg())))
+            .hover(|s| s.bg(rgb(Theme::hover_bg())))
             .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                 entity.update(cx, |view, cx| {
                     view.tool = tool;
                     cx.notify();
                 });
             })
+            .child(
+                div()
+                    .w(px(3.0))
+                    .h(px(16.0))
+                    .rounded_full()
+                    .bg(if selected { rgb(Theme::accent()) } else { rgb(Theme::sidebar_bg()) }),
+            )
             .child(crate::presentation::i18n::tool_title(tool))
     }
 
@@ -128,7 +147,8 @@ impl ShellView {
             .flex_col()
             .gap_4()
             .child(div().text_2xl().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tool_title(self.tool)))
-            .child(div().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tool_description(self.tool)));
+            .child(div().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tool_description(self.tool)))
+            .child(div().h(px(1.0)).w_full().bg(rgb(Theme::border())));
 
         if self.tool == Tool::Home {
             page = page.child(self.home(cx));
@@ -168,10 +188,35 @@ impl ShellView {
 impl Render for ShellView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
-        let nav_items: Vec<_> = Tool::ALL
-            .iter()
-            .map(|t| Self::sidebar_item(entity.clone(), *t, *t == self.tool))
-            .collect();
+        let mut nav_items: Vec<gpui::AnyElement> = Vec::new();
+        let mut prev_section = "";
+        for t in Tool::ALL {
+            let section = t.section();
+            if !section.is_empty() && section != prev_section {
+                nav_items.push(
+                    div()
+                        .mt_4()
+                        .mb_1()
+                        .px_3()
+                        .text_xs()
+                        .text_color(rgb(Theme::text_muted()))
+                        .child(section)
+                        .into_any_element(),
+                );
+            }
+            prev_section = section;
+            nav_items.push(Self::sidebar_item(entity.clone(), t, t == self.tool).into_any_element());
+        }
+        let qpdf_status = {
+            let guard = self.engine.lock().unwrap();
+            match guard.as_ref() {
+                Some(e) => {
+                    let v = e.version();
+                    (Theme::success(), format!("QPDF {}.{}.{}", v.0, v.1, v.2))
+                }
+                None => (Theme::error(), "QPDF not found".to_string()),
+            }
+        };
         let root = Theme::app_bg().flex();
         let root = if crate::presentation::i18n::is_ar() {
             root.flex_row_reverse()
@@ -189,9 +234,39 @@ impl Render for ShellView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_lg().text_color(rgb(Theme::text())).mb_4().child("GPDF Studio"))
-                    .children(nav_items),
+                    .child(
+                        div().flex().flex_row().items_center().gap_3().mb_5()
+                            .child(
+                                div().w(px(32.0)).h(px(32.0)).rounded_lg()
+                                    .bg(rgb(Theme::accent()))
+                                    .flex().items_center().justify_center()
+                                    .text_color(rgb(0xffffff))
+                                    .child("G"),
+                            )
+                            .child(
+                                div().flex().flex_col()
+                                    .child(div().text_color(rgb(Theme::text())).child("GPDF Studio"))
+                                    .child(div().text_xs().text_color(rgb(Theme::text_muted())).child("PDF Toolkit")),
+                            ),
+                    )
+                    .children(nav_items)
+                    .child(div().flex_1())
+                    .child(
+                        div().flex().flex_row().items_center().gap_2()
+                            .px_3().py_2().rounded_md()
+                            .bg(rgb(Theme::panel_bg()))
+                            .border_1().border_color(rgb(Theme::border()))
+                            .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(qpdf_status.0)))
+                            .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(qpdf_status.1)),
+                    ),
             )
-            .child(div().flex_1().p_8().child(self.workspace(cx)))
+            .child(
+                div()
+                    .id("workspace-scroll")
+                    .flex_1()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .child(div().p_8().child(self.workspace(cx))),
+            )
     }
 }

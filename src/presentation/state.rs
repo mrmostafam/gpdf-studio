@@ -37,6 +37,25 @@ impl Tool {
         Self::Settings,
     ];
 
+    /// Sidebar section label (empty = ungrouped, shown at top).
+    pub fn section(self) -> &'static str {
+        match self {
+            Self::Home => "",
+            Self::Merge
+            | Self::Split
+            | Self::Extract
+            | Self::Organize
+            | Self::Attachments
+            | Self::Overlay
+            | Self::Rotate
+            | Self::Encrypt
+            | Self::Decrypt
+            | Self::Optimize => "TOOLS",
+            Self::Info | Self::Validate | Self::DeepInspect => "INSPECT",
+            Self::Settings => "SYSTEM",
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Home => "Home",

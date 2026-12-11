@@ -21,7 +21,7 @@ pub fn button(
         .border_color(if primary { rgb(Theme::accent()) } else { rgb(Theme::border()) })
         .text_color(rgb(Theme::text()))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(Theme::accent())))
+        .hover(move |s| s.bg(rgb(if primary { Theme::accent_hover() } else { Theme::hover_bg() })))
         .on_mouse_up(MouseButton::Left, on_click)
         .child(label.into())
 }

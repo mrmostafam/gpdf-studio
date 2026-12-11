@@ -36,6 +36,21 @@ impl Theme {
     pub fn accent() -> u32 {
         Self::pick(0x7c5cff, 0x6a4cff)
     }
+    pub fn accent_hover() -> u32 {
+        Self::pick(0x8f74ff, 0x5a3df0)
+    }
+    pub fn hover_bg() -> u32 {
+        Self::pick(0x2b2b38, 0xe3e3ee)
+    }
+    pub fn success() -> u32 {
+        0x46a758
+    }
+    pub fn warning() -> u32 {
+        0xf5b83d
+    }
+    pub fn error() -> u32 {
+        0xe5484d
+    }
     pub fn text() -> u32 {
         Self::pick(0xf2f2f7, 0x17171f)
     }

@@ -279,7 +279,8 @@ impl Element for TextElement {
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.focus_handle.is_focused(window);
         div()
             .key_context("TextInput")
             .track_focus(&self.focus_handle(cx))
@@ -294,7 +295,7 @@ impl Render for TextInput {
             .cursor(gpui::CursorStyle::IBeam)
             .bg(rgb(Theme::panel_bg()))
             .border_1()
-            .border_color(rgb(Theme::border()))
+            .border_color(rgb(if focused { Theme::accent() } else { Theme::border() }))
             .rounded_md()
             .px_3()
             .py_2()
