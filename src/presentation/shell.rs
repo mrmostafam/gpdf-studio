@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    div, prelude::*, px, rgb, Context, Entity, ExternalPaths, InteractiveElement, MouseButton,
-    Point, Render, ScrollHandle, Window, WindowControlArea,
+    div, prelude::*, px, rgb, AnimationExt, Context, Entity, ExternalPaths, InteractiveElement,
+    MouseButton, Point, Render, ScrollHandle, Window, WindowControlArea,
 };
 
 use crate::application::{engine_handle, EngineHandle, PdfEngine};
@@ -474,6 +474,7 @@ impl ShellView {
 
     fn workspace(&self, cx: &mut Context<Self>, cols: usize) -> impl IntoElement {
         let mut page = div()
+            .relative()
             .flex()
             .flex_col()
             .gap_4()
@@ -499,7 +500,12 @@ impl ShellView {
             Tool::DeepInspect => page.child(self.inspect_view.clone()),
             Tool::Settings => page.child(self.settings_view.clone()),
         };
-        page
+        page.with_animation(
+            format!("page-{}", self.tool.title()),
+            gpui_kit::Animation::new(std::time::Duration::from_millis(180))
+                .with_easing(gpui_kit::ease_out_quint()),
+            |this, delta| this.opacity(delta).top(px((1.0 - delta) * 8.0)),
+        )
     }
 
     /// Shared OS-file-drop handler: routes dropped PDFs to the active tool.
@@ -701,7 +707,11 @@ impl Render for ShellView {
                         .px_3()
                         .text_xs()
                         .text_color(rgb(Theme::text_muted()))
-                        .child(section)
+                        .child(match section {
+                            "TOOLS" => crate::presentation::i18n::tr("TOOLS", "الأدوات"),
+                            "INSPECT" => crate::presentation::i18n::tr("INSPECT", "الفحص"),
+                            _ => crate::presentation::i18n::tr("SYSTEM", "النظام"),
+                        })
                         .into_any_element(),
                 );
             }
@@ -794,24 +804,7 @@ impl Render for ShellView {
                     .flex_col()
                     .gap_1()
                     .on_drop::<ExternalPaths>(Self::drop_handler(entity.clone()))
-                    .child(
-                        div().flex().flex_row().items_center().gap_3().mb_5()
-                            .when(compact, |b| b.justify_center())
-                            .child(
-                                div().w(px(32.0)).h(px(32.0)).rounded_lg()
-                                    .bg(rgb(Theme::accent()))
-                                    .flex().items_center().justify_center()
-                                    .text_color(rgb(0xffffff))
-                                    .child("G"),
-                            )
-                            .when(!compact, |b| {
-                                b.child(
-                                    div().flex().flex_col()
-                                        .child(div().text_color(rgb(Theme::text())).child("GPDF Studio"))
-                                        .child(div().text_xs().text_color(rgb(Theme::text_muted())).child("PDF Toolkit")),
-                                )
-                            }),
-                    )
+                    .child(div().h(px(10.0)))
                     .child(
                         div()
                             .id("sidebar-scroll")

@@ -155,7 +155,7 @@ impl Render for OptimizeView {
                     }
                 }))
             })
-            .child(file_row(
+            .when(self.picked.is_some(), |c| c.child(file_row(
                 &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
                 crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
@@ -168,7 +168,7 @@ impl Render for OptimizeView {
                         });
                     }
                 },
-            ))
+            )))
             .child(
                 div().flex().flex_row().gap_3().items_center()
                     .child(Self::label(&crate::presentation::i18n::tr("Linearize (web optimization)", "تهيئة للويب (Linearize)")))
@@ -193,9 +193,9 @@ impl Render for OptimizeView {
             )
             .child(div().flex().flex_row().gap_3().items_center().child(Self::label(&crate::presentation::i18n::tr("Recompress flate streams", "إعادة ضغط التدفقات"))).child(button("opt-recompress", if recompress { crate::presentation::i18n::tr("On", "مفعّل") } else { crate::presentation::i18n::tr("Off", "معطّل") }, recompress, move |_, _, cx| { rec_entity.update(cx, |v, cx| { v.recompress = !v.recompress; cx.notify(); }); })))
             .child(Self::label(&crate::presentation::i18n::tr("Compression level", "مستوى الضغط")))
-            .child(div().max_w(px(200.0)).child(level_input.clone()))
+            .child(div().max_w(px(200.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(level_input.clone()))
             .child(div().flex().flex_row().gap_3().items_center().child(Self::label(&crate::presentation::i18n::tr("Optimize images (JPEG, size-guarded)", "تحسين الصور (JPEG بأمان الحجم)"))).child(button("opt-images", if images { crate::presentation::i18n::tr("On", "مفعّل") } else { crate::presentation::i18n::tr("Off", "معطّل") }, images, move |_, _, cx| { img_entity.update(cx, |v, cx| { v.images = !v.images; cx.notify(); }); })))
-            .when(images, |root| root.child(Self::label(&crate::presentation::i18n::tr("JPEG quality", "جودة JPEG"))).child(div().max_w(px(200.0)).child(jpeg_input.clone())))
+            .when(images, |root| root.child(Self::label(&crate::presentation::i18n::tr("JPEG quality", "جودة JPEG"))).child(div().max_w(px(200.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(jpeg_input.clone())))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(

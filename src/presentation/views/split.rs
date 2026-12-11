@@ -132,7 +132,7 @@ impl Render for SplitView {
                     }
                 }))
             })
-            .child(file_row(
+            .when(self.picked.is_some(), |c| c.child(file_row(
                 &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
                 crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
@@ -145,7 +145,7 @@ impl Render for SplitView {
                         });
                     }
                 },
-            ))
+            )))
             .child(Self::label(&crate::presentation::i18n::tr("Split mode", "وضع التقسيم")))
             .child(
                 div().flex().flex_row().gap_3()
@@ -197,7 +197,7 @@ impl Render for SplitView {
                     ),
             )
             .child(Self::label(&crate::presentation::i18n::tr("File name pattern (%d = page number)", "نمط اسم الملف (%d = رقم الصفحة)")))
-            .child(div().max_w(px(320.0)).child(template_input.clone()))
+            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(template_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(

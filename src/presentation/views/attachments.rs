@@ -180,7 +180,7 @@ impl Render for AttachmentsView {
                     }
                 }))
             })
-            .child(file_row(
+            .when(self.picked.is_some(), |c| c.child(file_row(
                 &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
                 crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
@@ -193,11 +193,11 @@ impl Render for AttachmentsView {
                         });
                     }
                 },
-            ))
+            )))
             .child(Self::label(&crate::presentation::i18n::tr("Displayed name (optional)", "الاسم المعروض (اختياري)")))
-            .child(div().max_w(px(320.0)).child(filename_input.clone()))
+            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(filename_input.clone()))
             .child(Self::label(&crate::presentation::i18n::tr("Description (optional)", "الوصف (اختياري)")))
-            .child(div().max_w(px(320.0)).child(desc_input.clone()))
+            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(desc_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center()
                     .child(button(
@@ -306,7 +306,7 @@ impl Render for AttachmentsView {
             )
             .child(Self::label(&crate::presentation::i18n::tr("Copy attachments from another PDF", "نسخ مرفقات من PDF آخر")))
             .child(Self::label(&crate::presentation::i18n::tr("Key prefix (optional)", "بادئة المفتاح (اختياري)")))
-            .child(div().max_w(px(320.0)).child(prefix_input.clone()))
+            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(prefix_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(button(
                     "attach-copy",

@@ -106,7 +106,7 @@ impl Render for OrganizeView {
                     }
                 }))
             })
-            .child(file_row(
+            .when(self.picked.is_some(), |c| c.child(file_row(
                 &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
                 crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
@@ -119,9 +119,9 @@ impl Render for OrganizeView {
                         });
                     }
                 },
-            ))
+            )))
             .child(Self::label(&crate::presentation::i18n::tr("Pages to keep, in order", "الصفحات المحتفظ بها بالترتيب")))
-            .child(div().max_w(px(320.0)).child(range_input.clone()))
+            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(range_input.clone()))
             .child(file_row(
                 &crate::presentation::i18n::tr("Output file", "ملف الإخراج"),
                 self.output.as_ref(),

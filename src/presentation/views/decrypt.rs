@@ -117,7 +117,7 @@ impl Render for DecryptView {
                     }
                 }))
             })
-            .child(file_row(
+            .when(self.picked.is_some(), |c| c.child(file_row(
                 &crate::presentation::i18n::tr("Encrypted PDF file", "ملف PDF المشفر"),
                 self.picked.as_ref(),
                 crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
@@ -130,9 +130,9 @@ impl Render for DecryptView {
                         });
                     }
                 },
-            ))
+            )))
             .child(Self::label(&crate::presentation::i18n::tr("Password", "كلمة المرور")))
-            .child(div().max_w(px(320.0)).child(password_input.clone()))
+            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(password_input.clone()))
             .child(div().flex().flex_row().gap_3().items_center().child(Self::label(&crate::presentation::i18n::tr("Also remove restrictions from signed files", "إزالة قيود الملفات الموقعة أيضًا"))).child(button("decrypt-rr", if self.remove_restrictions { crate::presentation::i18n::tr("On", "مفعّل") } else { crate::presentation::i18n::tr("Off", "معطّل") }, self.remove_restrictions, move |_, _, cx| { rr_entity.update(cx, |v, cx| { v.remove_restrictions = !v.remove_restrictions; cx.notify(); }); })))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(

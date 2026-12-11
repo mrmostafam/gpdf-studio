@@ -104,6 +104,11 @@ impl TextInput {
             ("•".repeat(n), cursor_chars * '•'.len_utf8())
         } else if self.content.is_empty() {
             (self.placeholder_text(), 0)
+        } else if crate::presentation::i18n::is_ar() {
+            (
+                crate::presentation::arabic_shape::visual(&self.content),
+                crate::presentation::arabic_shape::visual_cursor(&self.content, self.cursor),
+            )
         } else {
             (self.content.clone(), self.cursor)
         }

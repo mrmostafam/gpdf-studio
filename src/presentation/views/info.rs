@@ -148,7 +148,7 @@ impl Render for InfoView {
                     }
                 }))
             })
-            .child(file_row(
+            .when(self.picked.is_some(), |c| c.child(file_row(
                 &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
                 crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
@@ -161,9 +161,9 @@ impl Render for InfoView {
                         });
                     }
                 },
-            ))
+            )))
             .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tr("Password (only if the PDF is encrypted)", "كلمة المرور (إذا كان PDF مشفرًا)")))
-            .child(div().max_w(px(320.0)).child(password_input.clone()))
+            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(password_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(

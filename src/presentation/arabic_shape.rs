@@ -276,7 +276,7 @@ fn is_arabic(ch: char) -> bool {
     ('\u{600}'..='\u{6ff}').contains(&ch) || ('\u{fb50}'..='\u{feff}').contains(&ch)
 }
 
-fn shape_run(chars: &[char]) -> String {
+fn shape_forms(chars: &[char]) -> Vec<char> {
     let mut shaped: Vec<char> = Vec::with_capacity(chars.len());
     for (i, &ch) in chars.iter().enumerate() {
         let prev = if i > 0 { Some(chars[i - 1]) } else { None };
@@ -291,7 +291,49 @@ fn shape_run(chars: &[char]) -> String {
         };
         shaped.push(presentation(ch, form).unwrap_or(ch));
     }
-    shaped.iter().rev().collect()
+    shaped
+}
+
+fn shape_run(chars: &[char]) -> String {
+    shape_forms(chars).iter().rev().collect()
+}
+
+/// Byte offset of a logical cursor inside `visual(text)` output.
+pub fn visual_cursor(text: &str, logical_cursor: usize) -> usize {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Cls { Ar, Other }
+    let mut runs: Vec<(Cls, Vec<char>, usize)> = Vec::new();
+    let mut byte_pos = 0usize;
+    for ch in text.chars() {
+        let cls = if is_arabic(ch) { Cls::Ar } else { Cls::Other };
+        match runs.last_mut() {
+            Some((c, v, _)) if *c == cls => v.push(ch),
+            _ => runs.push((cls, vec![ch], byte_pos)),
+        }
+        byte_pos += ch.len_utf8();
+    }
+    if !runs.iter().any(|(c, _, _)| *c == Cls::Ar) {
+        return logical_cursor;
+    }
+    let mut visual_pos = 0usize;
+    for (cls, chars, start) in runs.iter().rev() {
+        let run_end = start + chars.iter().map(|c| c.len_utf8()).sum::<usize>();
+        if logical_cursor >= *start && logical_cursor <= run_end {
+            if *cls == Cls::Ar {
+                let forms = shape_forms(chars);
+                let idx = text[*start..logical_cursor.min(text.len())].chars().count();
+                let suffix: usize = forms[idx..].iter().map(|c| c.len_utf8()).sum();
+                return visual_pos + suffix;
+            }
+            return visual_pos + (logical_cursor - start);
+        }
+        visual_pos += if *cls == Cls::Ar {
+            shape_run(chars).len()
+        } else {
+            chars.iter().map(|c| c.len_utf8()).sum::<usize>()
+        };
+    }
+    visual_pos
 }
 
 /// Convert logical-order Arabic text to visual-order presentation forms.

@@ -173,7 +173,7 @@ impl Render for InspectView {
                     }
                 }))
             })
-            .child(file_row(
+            .when(self.picked.is_some(), |c| c.child(file_row(
                 &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
                 crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
@@ -186,16 +186,16 @@ impl Render for InspectView {
                         });
                     }
                 },
-            ))
+            )))
             .child(Self::label(&crate::presentation::i18n::tr("Password (only if encrypted)", "كلمة المرور (للمشفّرات فقط)")))
-            .child(div().max_w(px(320.0)).child(password_input.clone()))
+            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(password_input.clone()))
             .child(Self::label(&crate::presentation::i18n::tr("Inspection", "الفحص")))
             .child(mode_rows);
 
         if mode.needs_object() {
             root = root
                 .child(Self::label(&crate::presentation::i18n::tr("Object id (e.g. 3,0 or trailer)", "معرّف الكائن (مثال 3,0 أو trailer)")))
-                .child(div().max_w(px(320.0)).child(object_input.clone()));
+                .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(object_input.clone()));
         }
         if mode == Mode::Qdf {
             root = root.child(file_row(

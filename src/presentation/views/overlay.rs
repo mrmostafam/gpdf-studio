@@ -115,7 +115,7 @@ impl Render for OverlayView {
                     }
                 }))
             })
-            .child(file_row(
+            .when(self.picked.is_some(), |c| c.child(file_row(
                 &crate::presentation::i18n::tr("Base PDF", "PDF الأساسي"),
                 self.picked.as_ref(),
                 crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
@@ -128,7 +128,7 @@ impl Render for OverlayView {
                         });
                     }
                 },
-            ))
+            )))
             .child(
                 div().flex().flex_row().gap_3().items_center()
                     .child(button("overlay-mode-over", crate::presentation::i18n::tr("Over (on top)", "فوق (في الأعلى)"), !under, {
@@ -141,9 +141,9 @@ impl Render for OverlayView {
                     })),
             )
             .child(Self::label(&crate::presentation::i18n::tr("Stamp pages (blank = all)", "صفحات الختم (فارغ = الكل)")))
-            .child(div().max_w(px(320.0)).child(from_input.clone()))
+            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(from_input.clone()))
             .child(Self::label(&crate::presentation::i18n::tr("Base pages to stamp (blank = matching)", "صفحات الأساس المراد الختم عليها (فارغ = مطابقة)")))
-            .child(div().max_w(px(320.0)).child(to_input.clone()))
+            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(to_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(

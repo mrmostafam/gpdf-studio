@@ -121,7 +121,7 @@ impl Render for RotateView {
                     }
                 }))
             })
-            .child(file_row(
+            .when(self.picked.is_some(), |c| c.child(file_row(
                 &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
                 crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
@@ -134,7 +134,7 @@ impl Render for RotateView {
                         });
                     }
                 },
-            ))
+            )))
             .child(Self::label(&crate::presentation::i18n::tr("Rotation angle", "زاوية التدوير")))
             .child(
                 div().flex().flex_row().gap_3().items_center()
@@ -157,7 +157,7 @@ impl Render for RotateView {
                     .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(format!("= {degrees:+}°"))),
             )
             .child(Self::label(&crate::presentation::i18n::tr("Pages to rotate (blank = all pages)", "الصفحات المراد تدويرها (فارغ = كل الصفحات)")))
-            .child(div().max_w(px(320.0)).child(range_input.clone()))
+            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(range_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(

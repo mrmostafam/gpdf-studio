@@ -195,7 +195,7 @@ impl Render for EncryptView {
                     }
                 }))
             })
-            .child(file_row(
+            .when(self.picked.is_some(), |c| c.child(file_row(
                 &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
                 self.picked.as_ref(),
                 crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
@@ -208,13 +208,13 @@ impl Render for EncryptView {
                         });
                     }
                 },
-            ))
+            )))
             .child(Self::label(&crate::presentation::i18n::tr("User password (opens the file)", "كلمة مرور المستخدم (لفتح الملف)")))
-            .child(div().max_w(px(320.0)).child(user_input.clone()))
-            .child(div().max_w(px(320.0)).child(confirm_input.clone()))
+            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(user_input.clone()))
+            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(confirm_input.clone()))
             .child(strength)
             .child(Self::label(&crate::presentation::i18n::tr("Owner password (changes restrictions)", "كلمة مرور المالك (لتغيير القيود)")))
-            .child(div().max_w(px(320.0)).child(owner_input.clone()))
+            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(owner_input.clone()))
             .child(Self::label(&crate::presentation::i18n::tr("Printing", "الطباعة")))
             .child(
                 div().flex().flex_row().gap_3()
@@ -237,7 +237,7 @@ impl Render for EncryptView {
             .child(Self::allow_row(cx.entity(), "enc-modother", crate::presentation::i18n::tr("Other modifications", "تعديلات أخرى"), self.modify_other, |v, b| v.modify_other = b))
             .child(Self::allow_row(cx.entity(), "enc-cleartext", crate::presentation::i18n::tr("Leave metadata unencrypted", "ترك البيانات الوصفية غير مشفرة"), self.cleartext_metadata, |v, b| v.cleartext_metadata = b))
             .child(div().flex().flex_row().gap_3().items_center().child(button("enc-copymode", if self.copy_mode { crate::presentation::i18n::tr("Copy encryption from file: On", "نسخ التشفير من ملف: مفعّل") } else { crate::presentation::i18n::tr("Copy encryption from file: Off", "نسخ التشفير من ملف: معطّل") }, self.copy_mode, { let e = cx.entity(); move |_, _, cx| e.update(cx, |v, cx| { v.copy_mode = !v.copy_mode; cx.notify(); }) })))
-            .when(self.copy_mode, |root| root.child(file_row(&crate::presentation::i18n::tr("Source PDF (copy encryption from)", "PDF المصدر (نسخ التشفير منه)"), self.copy_source.as_ref(), crate::presentation::i18n::tr("No source chosen", "لم يتم اختيار مصدر"), move |_, _, cx| { if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() { src_entity.update(cx, |v, cx| { v.copy_source = Some(p); cx.notify(); }); } })).child(div().max_w(px(320.0)).child(copy_pw_input.clone())))
+            .when(self.copy_mode, |root| root.child(file_row(&crate::presentation::i18n::tr("Source PDF (copy encryption from)", "PDF المصدر (نسخ التشفير منه)"), self.copy_source.as_ref(), crate::presentation::i18n::tr("No source chosen", "لم يتم اختيار مصدر"), move |_, _, cx| { if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() { src_entity.update(cx, |v, cx| { v.copy_source = Some(p); cx.notify(); }); } })).child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(copy_pw_input.clone())))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(
