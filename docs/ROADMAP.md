@@ -41,8 +41,10 @@
       (`target\release\gpdf-studio.exe` launches).
   - Drag-and-drop: OS file drops wired via GPUI `ExternalPaths` (Merge appends all
     PDFs; single-file tools take the first PDF). Internal list drag-reorder TBD.
-  - Deferred: screenshot/accessibility audit, QPDF bundling in an installer,
-    operation history, light theme, Arabic/RTL.
+  - Deferred: screenshot/accessibility audit, operation history, light theme, Arabic/RTL.
+  - Packaging: `scripts/package-windows.ps1` builds release + stages folder/zip,
+    optionally bundling QPDF sidecar (verified: empty PATH still finds it).
+    `dist/gpdf-studio-0.1.0-win64.zip` (8.2 MB with QPDF) produced locally.
   - Settings: persisted QPDF path (`%APPDATA%/gpdf-studio/settings.json` via `dirs`),
     live-applied through a shared `EngineHandle` (all views re-read per run);
     status panel shows executable + version, or install guidance when missing.
