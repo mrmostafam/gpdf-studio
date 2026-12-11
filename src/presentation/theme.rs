@@ -104,5 +104,6 @@ impl Theme {
             .bg(rgb(Self::panel_bg()))
             .border_1()
             .border_color(rgb(Self::border()))
+            .shadow_sm()
     }
 }

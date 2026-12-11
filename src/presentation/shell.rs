@@ -327,7 +327,7 @@ impl ShellView {
             .border_1()
             .border_color(rgb(Theme::border()))
             .cursor_pointer()
-            .hover(|s| s.border_color(rgb(Theme::accent())))
+            .hover(|s| s.border_color(rgb(Theme::accent())).shadow_md())
             .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                 entity.update(cx, |view, cx| {
                     view.navigate(tool);
@@ -366,7 +366,7 @@ impl ShellView {
                 None => "—".to_string(),
             }
         };
-        let stat = |big: String, label: &'static str| {
+        let stat = |big: String, label: &'static str, icon: Icon| {
             div()
                 .flex_1()
                 .p_4()
@@ -374,14 +374,16 @@ impl ShellView {
                 .bg(rgb(Theme::panel_bg()))
                 .border_1()
                 .border_color(rgb(Theme::border()))
-                .child(div().text_2xl().text_color(rgb(Theme::accent())).child(big))
+                .shadow_sm()
+                .child(icon.size(px(20.0)).text_color(rgb(Theme::accent())))
+                .child(div().mt_2().text_2xl().text_color(rgb(Theme::text())).child(big))
                 .child(div().mt_1().text_sm().text_color(rgb(Theme::text_muted())).child(label))
         };
         let mut grid = div().flex().flex_col().gap_3().w_full().child(
             div().flex().flex_row().gap_3()
-                .child(stat(qpdf_big, "QPDF version"))
-                .child(stat(format!("{}", tools.len()), "PDF tools"))
-                .child(stat("AES-256".into(), "Encryption")),
+                .child(stat(qpdf_big, "QPDF version", Icon::new(IconName::FileText)))
+                .child(stat(format!("{}", tools.len()), "PDF tools", Icon::new(IconName::LayoutGrid)))
+                .child(stat("AES-256".into(), "Encryption", Icon::new(IconName::Lock))),
         );
         for (i, row) in tools.chunks(cols.max(1)).enumerate() {
             let mut r = div().flex().flex_row().gap_3();
@@ -573,6 +575,7 @@ impl ShellView {
             .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
             .child(
                 div().id("win-search").px_3().py_1().rounded_full().cursor_pointer()
+                    .flex().flex_row().items_center().gap_1()
                     .border_1().border_color(rgb(Theme::border()))
                     .text_xs().text_color(rgb(Theme::text_muted()))
                     .hover(|s| s.bg(rgb(Theme::hover_bg())))
@@ -584,6 +587,7 @@ impl ShellView {
                             });
                         }
                     })
+                    .child(Icon::new(IconName::Search).size(px(12.0)).text_color(rgb(Theme::text_muted())))
                     .child("Search tools  Ctrl+K"),
             )
             .child(
@@ -592,7 +596,7 @@ impl ShellView {
                     .text_color(rgb(Theme::text_muted()))
                     .hover(|s| s.bg(rgb(Theme::hover_bg())).text_color(rgb(Theme::text())))
                     .on_mouse_up(MouseButton::Left, |_, window, _| window.minimize_window())
-                    .child("—"),
+                    .child(Icon::new(IconName::Minus).size(px(16.0)).text_color(rgb(Theme::text_muted()))),
             )
             .child(
                 div().id("win-max").px_3().py_1().rounded_md().cursor_pointer()
@@ -624,7 +628,7 @@ impl ShellView {
                             });
                         }
                     })
-                    .child("▢"),
+                    .child(Icon::new(IconName::Square).size(px(16.0)).text_color(rgb(Theme::text_muted()))),
             )
             .child(
                 div().id("win-close").px_3().py_1().rounded_md().cursor_pointer()
@@ -632,7 +636,7 @@ impl ShellView {
                     .text_color(rgb(Theme::text_muted()))
                     .hover(|s| s.bg(rgb(Theme::error())).text_color(rgb(0xffffff)))
                     .on_mouse_up(MouseButton::Left, |_, _, cx| cx.quit())
-                    .child("×"),
+                    .child(Icon::new(IconName::X).size(px(16.0)).text_color(rgb(Theme::text_muted()))),
             )
     }
 
@@ -735,6 +739,7 @@ impl Render for ShellView {
                     .w(px(6.0))
                     .h(px(thumb_h))
                     .rounded_full()
+                    .hover(|s| s.bg(rgb(Theme::accent())))
                     .bg(rgb(Theme::text_muted())),
             )
         } else {
@@ -746,6 +751,7 @@ impl Render for ShellView {
             .relative()
             .flex()
             .flex_col()
+            .font_family("Segoe UI Variable Text")
             .key_context("Shell")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_next))

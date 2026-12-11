@@ -11,11 +11,13 @@ pub fn button(
     on_click: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let bg = if primary { Theme::accent() } else { Theme::panel_bg() };
-    div()
+    let el = div()
         .id(id.into())
         .px_4()
         .py_2()
-        .rounded_md()
+        .rounded_md();
+    let el = if primary { el.shadow_sm() } else { el };
+    el
         .bg(rgb(bg))
         .border_1()
         .border_color(if primary { rgb(Theme::accent()) } else { rgb(Theme::border()) })
