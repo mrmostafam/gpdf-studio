@@ -6,6 +6,7 @@ use crate::application::{copy_encryption, encrypt_pdf, EncryptReport, EngineHand
 use crate::domain::error::AppError;
 use crate::domain::operation::{ModifyLevel, Permissions, PrintLevel};
 use crate::presentation::components::button::button;
+use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::file_row;
 use crate::presentation::components::text_input::TextInput;
 use crate::presentation::theme::Theme;
@@ -184,6 +185,16 @@ impl Render for EncryptView {
             .flex_col()
             .gap_4()
             
+            .when(self.picked.is_none(), |col| {
+                col.child(drop_zone("dz-encrypt", "Drop PDF file here", "or click here to browse", {
+                    let e = entity.clone();
+                    move |_, _, cx| {
+                        if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                            e.update(cx, |v, cx| { v.set_picked(p); cx.notify(); });
+                        }
+                    }
+                }))
+            })
             .child(file_row(
                 "PDF file",
                 self.picked.as_ref(),
@@ -227,23 +238,6 @@ impl Render for EncryptView {
             .child(Self::allow_row(cx.entity(), "enc-cleartext", "Leave metadata unencrypted", self.cleartext_metadata, |v, b| v.cleartext_metadata = b))
             .child(div().flex().flex_row().gap_3().items_center().child(button("enc-copymode", if self.copy_mode { "Copy encryption from file: On" } else { "Copy encryption from file: Off" }, self.copy_mode, { let e = cx.entity(); move |_, _, cx| e.update(cx, |v, cx| { v.copy_mode = !v.copy_mode; cx.notify(); }) })))
             .when(self.copy_mode, |root| root.child(file_row("Source PDF (copy encryption from)", self.copy_source.as_ref(), "No source chosen", move |_, _, cx| { if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() { src_entity.update(cx, |v, cx| { v.copy_source = Some(p); cx.notify(); }); } })).child(div().max_w(px(320.0)).child(copy_pw_input.clone())))
-            .child(file_row(
-                "Output file",
-                self.output.as_ref(),
-                "No output chosen",
-                move |_, _, cx| {
-                    if let Some(p) = rfd::FileDialog::new()
-                        .add_filter("PDF", &["pdf"])
-                        .set_file_name("encrypted.pdf")
-                        .save_file()
-                    {
-                        out_entity.update(cx, |v, cx| {
-                            v.output = Some(p);
-                            cx.notify();
-                        });
-                    }
-                },
-            ))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(

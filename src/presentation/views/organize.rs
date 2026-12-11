@@ -6,6 +6,7 @@ use crate::application::{organize_pdf, OrganizeReport, EngineHandle};
 use crate::domain::error::AppError;
 use crate::domain::page_range::PageRange;
 use crate::presentation::components::button::button;
+use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::file_row;
 use crate::presentation::components::text_input::TextInput;
 use crate::presentation::theme::Theme;
@@ -95,6 +96,16 @@ impl Render for OrganizeView {
             .flex_col()
             .gap_4()
             
+                        .when(self.picked.is_none(), |col| {
+                col.child(drop_zone("dz-organize", "Drop PDF file here", "or click here to browse", {
+                    let e = entity.clone();
+                    move |_, _, cx| {
+                        if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                            e.update(cx, |v, cx| { v.set_picked(p); cx.notify(); });
+                        }
+                    }
+                }))
+            })
             .child(file_row(
                 "PDF file",
                 self.picked.as_ref(),

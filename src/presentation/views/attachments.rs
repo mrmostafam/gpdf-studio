@@ -9,6 +9,7 @@ use crate::application::{
 };
 use crate::domain::error::AppError;
 use crate::presentation::components::button::button;
+use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::file_row;
 use crate::presentation::components::text_input::TextInput;
 use crate::presentation::theme::Theme;
@@ -169,6 +170,16 @@ impl Render for AttachmentsView {
             .flex_col()
             .gap_4()
             
+                        .when(self.picked.is_none(), |col| {
+                col.child(drop_zone("dz-attachments", "Drop PDF file here", "or click here to browse", {
+                    let e = entity.clone();
+                    move |_, _, cx| {
+                        if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                            e.update(cx, |v, cx| { v.set_picked(p); cx.notify(); });
+                        }
+                    }
+                }))
+            })
             .child(file_row(
                 "PDF file",
                 self.picked.as_ref(),
@@ -183,40 +194,10 @@ impl Render for AttachmentsView {
                     }
                 },
             ))
-            .child(file_row(
-                "File to embed",
-                self.attach_file.as_ref(),
-                "No file selected",
-                move |_, _, cx| {
-                    if let Some(p) = rfd::FileDialog::new().pick_file() {
-                        attach_entity.update(cx, |v, cx| {
-                            v.attach_file = Some(p);
-                            cx.notify();
-                        });
-                    }
-                },
-            ))
             .child(Self::label("Displayed name (optional)"))
             .child(div().max_w(px(320.0)).child(filename_input.clone()))
             .child(Self::label("Description (optional)"))
             .child(div().max_w(px(320.0)).child(desc_input.clone()))
-            .child(file_row(
-                "Output PDF",
-                self.output.as_ref(),
-                "No output chosen",
-                move |_, _, cx| {
-                    if let Some(p) = rfd::FileDialog::new()
-                        .add_filter("PDF", &["pdf"])
-                        .set_file_name("with-attachment.pdf")
-                        .save_file()
-                    {
-                        out_entity.update(cx, |v, cx| {
-                            v.output = Some(p);
-                            cx.notify();
-                        });
-                    }
-                },
-            ))
             .child(
                 div().flex().flex_row().gap_3().items_center()
                     .child(button(
@@ -324,19 +305,6 @@ impl Render for AttachmentsView {
                     )),
             )
             .child(Self::label("Copy attachments from another PDF"))
-            .child(file_row(
-                "Source PDF",
-                self.copy_source.as_ref(),
-                "No source chosen",
-                move |_, _, cx| {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
-                        copy_src_entity.update(cx, |v, cx| {
-                            v.copy_source = Some(p);
-                            cx.notify();
-                        });
-                    }
-                },
-            ))
             .child(Self::label("Key prefix (optional)"))
             .child(div().max_w(px(320.0)).child(prefix_input.clone()))
             .child(

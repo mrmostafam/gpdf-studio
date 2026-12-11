@@ -6,6 +6,7 @@ use crate::application::{optimize_pdf, OptimizeReport, EngineHandle};
 use crate::domain::error::AppError;
 use crate::domain::operation::ObjectStreams;
 use crate::presentation::components::button::button;
+use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::file_row;
 use crate::presentation::components::text_input::TextInput;
 use crate::presentation::theme::Theme;
@@ -144,6 +145,16 @@ impl Render for OptimizeView {
             .flex_col()
             .gap_4()
             
+                        .when(self.picked.is_none(), |col| {
+                col.child(drop_zone("dz-optimize", "Drop PDF file here", "or click here to browse", {
+                    let e = entity.clone();
+                    move |_, _, cx| {
+                        if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                            e.update(cx, |v, cx| { v.set_picked(p); cx.notify(); });
+                        }
+                    }
+                }))
+            })
             .child(file_row(
                 "PDF file",
                 self.picked.as_ref(),
@@ -185,23 +196,6 @@ impl Render for OptimizeView {
             .child(div().max_w(px(200.0)).child(level_input.clone()))
             .child(div().flex().flex_row().gap_3().items_center().child(Self::label("Optimize images (JPEG, size-guarded)")).child(button("opt-images", if images { "On" } else { "Off" }, images, move |_, _, cx| { img_entity.update(cx, |v, cx| { v.images = !v.images; cx.notify(); }); })))
             .when(images, |root| root.child(Self::label("JPEG quality")).child(div().max_w(px(200.0)).child(jpeg_input.clone())))
-            .child(file_row(
-                "Output file",
-                self.output.as_ref(),
-                "No output chosen",
-                move |_, _, cx| {
-                    if let Some(p) = rfd::FileDialog::new()
-                        .add_filter("PDF", &["pdf"])
-                        .set_file_name("optimized.pdf")
-                        .save_file()
-                    {
-                        out_entity.update(cx, |v, cx| {
-                            v.output = Some(p);
-                            cx.notify();
-                        });
-                    }
-                },
-            ))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(

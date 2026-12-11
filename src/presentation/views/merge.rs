@@ -225,7 +225,12 @@ impl Render for MergeView {
                                 }
                             }
                         })
-                        .child(div().text_color(rgb(Theme::text())).child("Drop PDF files here"))
+                        .child(
+                            gpui_kit::component::Icon::new(gpui_kit::assets::IconName::FileDown)
+                                .size(px(28.0))
+                                .text_color(rgb(Theme::accent())),
+                        )
+                        .child(div().mt_1().text_color(rgb(Theme::text())).child("Drop PDF files here"))
                         .child(div().text_sm().text_color(rgb(Theme::text_muted())).child("or click here to add PDFs")),
                 )
             })

@@ -7,6 +7,7 @@ use crate::application::{overlay_pdf, OverlayReport, EngineHandle, PdfEngine};
 use crate::domain::error::AppError;
 use crate::domain::page_range::PageRange;
 use crate::presentation::components::button::button;
+use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::file_row;
 use crate::presentation::components::text_input::TextInput;
 use crate::presentation::theme::Theme;
@@ -104,6 +105,16 @@ impl Render for OverlayView {
             .flex_col()
             .gap_4()
             
+                        .when(self.picked.is_none(), |col| {
+                col.child(drop_zone("dz-overlay", "Drop PDF file here", "or click here to browse", {
+                    let e = entity.clone();
+                    move |_, _, cx| {
+                        if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                            e.update(cx, |v, cx| { v.set_picked(p); cx.notify(); });
+                        }
+                    }
+                }))
+            })
             .child(file_row(
                 "Base PDF",
                 self.picked.as_ref(),
@@ -112,20 +123,6 @@ impl Render for OverlayView {
                     if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                         browse_entity.update(cx, |v, cx| {
                             v.picked = Some(p);
-                            v.status = Status::Idle;
-                            cx.notify();
-                        });
-                    }
-                },
-            ))
-            .child(file_row(
-                "Overlay/underlay PDF (stamp)",
-                self.overlay_picked.as_ref(),
-                "No file selected",
-                move |_, _, cx| {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
-                        over_entity.update(cx, |v, cx| {
-                            v.overlay_picked = Some(p);
                             v.status = Status::Idle;
                             cx.notify();
                         });
@@ -147,23 +144,6 @@ impl Render for OverlayView {
             .child(div().max_w(px(320.0)).child(from_input.clone()))
             .child(Self::label("Base pages to stamp (blank = matching)"))
             .child(div().max_w(px(320.0)).child(to_input.clone()))
-            .child(file_row(
-                "Output file",
-                self.output.as_ref(),
-                "No output chosen",
-                move |_, _, cx| {
-                    if let Some(p) = rfd::FileDialog::new()
-                        .add_filter("PDF", &["pdf"])
-                        .set_file_name("stamped.pdf")
-                        .save_file()
-                    {
-                        out_entity.update(cx, |v, cx| {
-                            v.output = Some(p);
-                            cx.notify();
-                        });
-                    }
-                },
-            ))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(

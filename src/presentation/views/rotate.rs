@@ -6,6 +6,7 @@ use crate::application::{rotate_pdf, EngineHandle, RotateReport};
 use crate::domain::error::AppError;
 use crate::domain::page_range::PageRange;
 use crate::presentation::components::button::button;
+use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::file_row;
 use crate::presentation::components::text_input::TextInput;
 use crate::presentation::theme::Theme;
@@ -110,6 +111,16 @@ impl Render for RotateView {
             .flex_col()
             .gap_4()
             
+                        .when(self.picked.is_none(), |col| {
+                col.child(drop_zone("dz-rotate", "Drop PDF file here", "or click here to browse", {
+                    let e = entity.clone();
+                    move |_, _, cx| {
+                        if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                            e.update(cx, |v, cx| { v.set_picked(p); cx.notify(); });
+                        }
+                    }
+                }))
+            })
             .child(file_row(
                 "PDF file",
                 self.picked.as_ref(),
@@ -147,23 +158,6 @@ impl Render for RotateView {
             )
             .child(Self::label("Pages to rotate (blank = all pages)"))
             .child(div().max_w(px(320.0)).child(range_input.clone()))
-            .child(file_row(
-                "Output file",
-                self.output.as_ref(),
-                "No output chosen",
-                move |_, _, cx| {
-                    if let Some(p) = rfd::FileDialog::new()
-                        .add_filter("PDF", &["pdf"])
-                        .set_file_name("rotated.pdf")
-                        .save_file()
-                    {
-                        out_entity.update(cx, |v, cx| {
-                            v.output = Some(p);
-                            cx.notify();
-                        });
-                    }
-                },
-            ))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(
