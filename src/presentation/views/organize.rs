@@ -34,7 +34,7 @@ impl OrganizeView {
             engine,
             picked: None,
             output: None,
-            range_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("e.g. 3,1-2,1 (order matters)", "مثال: 3,1-2,1 (الترتيب مهم)"), false)),
+            range_input: cx.new(|cx| TextInput::new_localized(cx, "e.g. 3,1-2,1 (order matters)", "مثال: 3,1-2,1 (الترتيب مهم)", false)),
             status: Status::Idle,
             task: None,
         }

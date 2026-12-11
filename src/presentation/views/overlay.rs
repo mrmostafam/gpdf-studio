@@ -40,8 +40,8 @@ impl OverlayView {
             overlay_picked: None,
             output: None,
             under: false,
-            from_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("All pages (e.g. 1-3)", "كل الصفحات (مثال 1-3)"), false)),
-            to_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("Matching pages (e.g. 1-5)", "صفحات مطابقة (مثال 1-5)"), false)),
+            from_input: cx.new(|cx| TextInput::new_localized(cx, "All pages (e.g. 1-3)", "كل الصفحات (مثال 1-3)", false)),
+            to_input: cx.new(|cx| TextInput::new_localized(cx, "Matching pages (e.g. 1-5)", "صفحات مطابقة (مثال 1-5)", false)),
             status: Status::Idle,
             task: None,
         }

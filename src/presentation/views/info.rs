@@ -33,7 +33,7 @@ impl InfoView {
         Self {
             engine,
             picked: None,
-            password_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("Only needed for encrypted PDFs", "مطلوب فقط للملفات المشفرة"), true)),
+            password_input: cx.new(|cx| TextInput::new_localized(cx, "Only needed for encrypted PDFs", "مطلوب فقط للملفات المشفرة", true)),
             status: Status::Idle,
             show_details: false,
             task: None,

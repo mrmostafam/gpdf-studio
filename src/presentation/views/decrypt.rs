@@ -34,7 +34,7 @@ impl DecryptView {
             engine,
             picked: None,
             output: None,
-            password_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("File password", "كلمة مرور الملف"), true)),
+            password_input: cx.new(|cx| TextInput::new_localized(cx, "File password", "كلمة مرور الملف", true)),
             remove_restrictions: false,
             status: Status::Idle,
             task: None,

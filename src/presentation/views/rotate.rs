@@ -38,7 +38,7 @@ impl RotateView {
             output: None,
             angle: 90,
             clockwise: true,
-            range_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("All pages (e.g. 1-3,5)", "كل الصفحات (مثال 1-3,5)"), false)),
+            range_input: cx.new(|cx| TextInput::new_localized(cx, "All pages (e.g. 1-3,5)", "كل الصفحات (مثال 1-3,5)", false)),
             status: Status::Idle,
             task: None,
         }

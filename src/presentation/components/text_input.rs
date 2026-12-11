@@ -17,10 +17,16 @@ actions!(
 /// Minimal single-line text input (GPUI 0.3 ships no widget; based on the
 /// official `input` example, trimmed).
 /// shortcut: cursor-only selection, char (not grapheme) boundaries, click-to-end.
+enum Placeholder {
+    Text(SharedString),
+    /// Resolved at render time so language switches update it live.
+    Localized(&'static str, &'static str),
+}
+
 pub struct TextInput {
     focus_handle: FocusHandle,
     content: String,
-    placeholder: SharedString,
+    placeholder: Placeholder,
     cursor: usize,
     masked: bool,
     last_layout: Option<ShapedLine>,
@@ -32,15 +38,46 @@ impl TextInput {
         Self::new_with(cx, placeholder, masked, "")
     }
 
-    pub fn new_with(cx: &mut Context<Self>, placeholder: &str, masked: bool, initial: &str) -> Self {
+    pub fn new_localized(cx: &mut Context<Self>, en: &'static str, ar: &'static str, masked: bool) -> Self {
+        Self::new_localized_with(cx, en, ar, masked, "")
+    }
+
+    pub fn new_localized_with(
+        cx: &mut Context<Self>,
+        en: &'static str,
+        ar: &'static str,
+        masked: bool,
+        initial: &str,
+    ) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
             content: initial.to_string(),
-            placeholder: placeholder.into(),
+            placeholder: Placeholder::Localized(en, ar),
             cursor: initial.len(),
             masked,
             last_layout: None,
             last_bounds: None,
+        }
+    }
+
+    pub fn new_with(cx: &mut Context<Self>, placeholder: &str, masked: bool, initial: &str) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+            content: initial.to_string(),
+            placeholder: Placeholder::Text(placeholder.into()),
+            cursor: initial.len(),
+            masked,
+            last_layout: None,
+            last_bounds: None,
+        }
+    }
+
+    fn placeholder_text(&self) -> String {
+        match &self.placeholder {
+            Placeholder::Text(s) => s.to_string(),
+            Placeholder::Localized(en, ar) => {
+                crate::presentation::i18n::tr(en, ar)
+            }
         }
     }
 
@@ -66,7 +103,7 @@ impl TextInput {
             let cursor_chars = self.content[..self.cursor].chars().count();
             ("•".repeat(n), cursor_chars * '•'.len_utf8())
         } else if self.content.is_empty() {
-            (self.placeholder.to_string(), 0)
+            (self.placeholder_text(), 0)
         } else {
             (self.content.clone(), self.cursor)
         }

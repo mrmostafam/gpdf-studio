@@ -125,7 +125,7 @@ impl ShellView {
         .ok()
         .map(|e| Arc::new(e) as _);
         let handle = engine_handle(engine);
-        let palette_input = cx.new(|cx| TextInput::new(cx, "Search tools…", false));
+        let palette_input = cx.new(|cx| TextInput::new_localized(cx, "Search tools…", "ابحث في الأدوات…", false));
         cx.observe(&palette_input, |_, _, cx| cx.notify()).detach();
         // Watch the toast queue and re-render the shell when it changes.
         let weak = cx.weak_entity();

@@ -42,9 +42,9 @@ impl OptimizeView {
             linearize: true,
             object_streams: ObjectStreams::Generate,
             recompress: false,
-            level_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("1-9, blank = default", "1-9، فارغ = افتراضي"), false)),
+            level_input: cx.new(|cx| TextInput::new_localized(cx, "1-9, blank = default", "1-9، فارغ = افتراضي", false)),
             images: false,
-            jpeg_input: cx.new(|cx| TextInput::new(cx, &crate::presentation::i18n::tr("0-100, blank = default", "0-100، فارغ = افتراضي"), false)),
+            jpeg_input: cx.new(|cx| TextInput::new_localized(cx, "0-100, blank = default", "0-100، فارغ = افتراضي", false)),
             status: Status::Idle,
             task: None,
         }
