@@ -5,7 +5,10 @@ use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, MouseButton, Render, T
 use crate::application::{get_info_with_password, EngineHandle};
 use crate::domain::error::AppError;
 use crate::domain::info::PdfInfo;
-use crate::presentation::components::button::button;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+
+use crate::presentation::components::button::{button, button_with_icon};
 use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::file_row;
 use crate::presentation::components::text_input::TextInput;
@@ -166,8 +169,9 @@ impl Render for InfoView {
             .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(password_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
-                    button(
+                    button_with_icon(
                         "inspect",
+                        Icon::new(IconName::Info),
                         if running { crate::presentation::i18n::tr("Inspecting…", "جارٍ الفحص…") } else { crate::presentation::i18n::tr("Inspect PDF", "فحص PDF") },
                         true,
                         move |_, _, cx| {

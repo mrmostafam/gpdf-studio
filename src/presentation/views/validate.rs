@@ -5,7 +5,10 @@ use gpui_kit::{div, prelude::*, px, rgb, Context, Render, Task, Window};
 use crate::application::{validate, EngineHandle};
 use crate::domain::error::AppError;
 use crate::domain::validate::{ValidationReport, ValidationStatus};
-use crate::presentation::components::button::button;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+
+use crate::presentation::components::button::{button, button_with_icon};
 use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::file_row;
 use crate::presentation::theme::Theme;
@@ -117,8 +120,9 @@ impl Render for ValidateView {
             )))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
-                    button(
+                    button_with_icon(
                         "validate",
+                        Icon::new(IconName::ShieldCheck),
                         if running { crate::presentation::i18n::tr("Validating…", "جارٍ التحقق…") } else { crate::presentation::i18n::tr("Validate PDF", "التحقق من PDF") },
                         true,
                         move |_, _, cx| {

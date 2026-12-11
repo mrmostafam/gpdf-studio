@@ -4,7 +4,10 @@ use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, MouseButton, StatefulI
 
 use crate::application::{merge_pdfs, MergeReport, EngineHandle};
 use crate::domain::error::AppError;
-use crate::presentation::components::button::button;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+
+use crate::presentation::components::button::{button, button_with_icon};
 use crate::presentation::theme::Theme;
 
 enum Status {
@@ -256,8 +259,9 @@ impl Render for MergeView {
             )
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
-                    button(
+                    button_with_icon(
                         "merge-run",
+                        Icon::new(IconName::Merge),
                         if running { crate::presentation::i18n::tr("Merging…", "جارٍ الدمج…") } else { crate::presentation::i18n::tr("Merge PDFs", "دمج PDFs") },
                         true,
                         move |_, _, cx| {

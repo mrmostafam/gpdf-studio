@@ -5,7 +5,10 @@ use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
 use crate::application::{optimize_pdf, OptimizeReport, EngineHandle};
 use crate::domain::error::AppError;
 use crate::domain::operation::ObjectStreams;
-use crate::presentation::components::button::button;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+
+use crate::presentation::components::button::{button, button_with_icon};
 use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::file_row;
 use crate::presentation::components::text_input::TextInput;
@@ -171,6 +174,12 @@ impl Render for OptimizeView {
             )))
             .child(
                 div().flex().flex_row().gap_3().items_center()
+            .child(
+                Theme::panel()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(div().text_base().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Settings", "الإعدادات")))
                     .child(Self::label(&crate::presentation::i18n::tr("Linearize (web optimization)", "تهيئة للويب (Linearize)")))
                     .child(button(
                         "opt-linearize",
@@ -196,6 +205,7 @@ impl Render for OptimizeView {
             .child(div().max_w(px(200.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(level_input.clone()))
             .child(div().flex().flex_row().gap_3().items_center().child(Self::label(&crate::presentation::i18n::tr("Optimize images (JPEG, size-guarded)", "تحسين الصور (JPEG بأمان الحجم)"))).child(button("opt-images", if images { crate::presentation::i18n::tr("On", "مفعّل") } else { crate::presentation::i18n::tr("Off", "معطّل") }, images, move |_, _, cx| { img_entity.update(cx, |v, cx| { v.images = !v.images; cx.notify(); }); })))
             .when(images, |root| root.child(Self::label(&crate::presentation::i18n::tr("JPEG quality", "جودة JPEG"))).child(div().max_w(px(200.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(jpeg_input.clone())))
+            )
             .child(file_row(
                 &crate::presentation::i18n::tr("Output file", "ملف الإخراج"),
                 self.output.as_ref(),
@@ -215,8 +225,9 @@ impl Render for OptimizeView {
             ))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
-                    button(
+                    button_with_icon(
                         "optimize-run",
+                        Icon::new(IconName::Gauge),
                         if running { crate::presentation::i18n::tr("Optimizing…", "جارٍ التحسين…") } else { crate::presentation::i18n::tr("Optimize PDF", "تحسين PDF") },
                         true,
                         move |_, _, cx| {

@@ -5,7 +5,10 @@ use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
 use crate::application::{rotate_pdf, EngineHandle, RotateReport};
 use crate::domain::error::AppError;
 use crate::domain::page_range::PageRange;
-use crate::presentation::components::button::button;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+
+use crate::presentation::components::button::{button, button_with_icon};
 use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::file_row;
 use crate::presentation::components::text_input::TextInput;
@@ -135,6 +138,12 @@ impl Render for RotateView {
                     }
                 },
             )))
+            .child(
+                Theme::panel()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(div().text_base().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Rotation", "التدوير")))
             .child(Self::label(&crate::presentation::i18n::tr("Rotation angle", "زاوية التدوير")))
             .child(
                 div().flex().flex_row().gap_3().items_center()
@@ -158,6 +167,7 @@ impl Render for RotateView {
             )
             .child(Self::label(&crate::presentation::i18n::tr("Pages to rotate (blank = all pages)", "الصفحات المراد تدويرها (فارغ = كل الصفحات)")))
             .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(range_input.clone()))
+            )
             .child(file_row(
                 &crate::presentation::i18n::tr("Output file", "ملف الإخراج"),
                 self.output.as_ref(),
@@ -177,8 +187,9 @@ impl Render for RotateView {
             ))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
-                    button(
+                    button_with_icon(
                         "rotate-run",
+                        Icon::new(IconName::RotateCw),
                         if running { crate::presentation::i18n::tr("Rotating…", "جارٍ التدوير…") } else { crate::presentation::i18n::tr("Rotate PDF", "تدوير PDF") },
                         true,
                         move |_, _, cx| {

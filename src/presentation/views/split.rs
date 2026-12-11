@@ -4,7 +4,10 @@ use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
 
 use crate::application::{split_pdf, EngineHandle, SplitReport};
 use crate::domain::error::AppError;
-use crate::presentation::components::button::button;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+
+use crate::presentation::components::button::{button, button_with_icon};
 use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::file_row;
 use crate::presentation::components::text_input::TextInput;
@@ -200,8 +203,9 @@ impl Render for SplitView {
             .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(template_input.clone()))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
-                    button(
+                    button_with_icon(
                         "split-run",
+                        Icon::new(IconName::Split),
                         if running { crate::presentation::i18n::tr("Splitting…", "جارٍ التقسيم…") } else { crate::presentation::i18n::tr("Split PDF", "تقسيم PDF") },
                         true,
                         move |_, _, cx| {

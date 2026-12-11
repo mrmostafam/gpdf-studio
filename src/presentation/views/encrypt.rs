@@ -5,7 +5,10 @@ use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
 use crate::application::{copy_encryption, encrypt_pdf, EncryptReport, EngineHandle};
 use crate::domain::error::AppError;
 use crate::domain::operation::{ModifyLevel, Permissions, PrintLevel};
-use crate::presentation::components::button::button;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+
+use crate::presentation::components::button::{button, button_with_icon};
 use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::file_row;
 use crate::presentation::components::text_input::TextInput;
@@ -278,8 +281,9 @@ impl Render for EncryptView {
             ))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
-                    button(
+                    button_with_icon(
                         "encrypt-run",
+                        Icon::new(IconName::Lock),
                         if running { crate::presentation::i18n::tr("Encrypting…", "جارٍ التشفير…") } else { crate::presentation::i18n::tr("Encrypt PDF", "تشفير PDF") },
                         true,
                         move |_, _, cx| {

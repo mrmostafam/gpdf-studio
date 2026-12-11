@@ -5,7 +5,10 @@ use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
 use crate::application::{qdf_export, run_inspect, EngineHandle};
 use crate::domain::error::AppError;
 use crate::domain::operation::InspectKind;
-use crate::presentation::components::button::button;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+
+use crate::presentation::components::button::{button, button_with_icon};
 use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::file_row;
 use crate::presentation::components::text_input::TextInput;
@@ -220,8 +223,9 @@ impl Render for InspectView {
         root = root
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
-                    button(
+                    button_with_icon(
                         "inspect-run",
+                        Icon::new(IconName::FileSearch),
                         if running {
                             crate::presentation::i18n::tr("Running…", "جارٍ التشغيل…")
                         } else if mode == Mode::Qdf {

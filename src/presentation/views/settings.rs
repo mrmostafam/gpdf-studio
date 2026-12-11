@@ -157,6 +157,17 @@ impl Render for SettingsView {
                         move |_, _, cx| entity.update(cx, |v, cx| { v.apply_accent(true); cx.notify(); })
                     })),
             )
+            .child(
+                Theme::panel()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(div().text_base().text_color(rgb(Theme::text())).child(i18n::tr("Keyboard shortcuts", "اختصارات لوحة المفاتيح")))
+                    .child(Self::row(&i18n::tr("Search tools", "البحث في الأدوات"), "Ctrl+K".into()))
+                    .child(Self::row(&i18n::tr("Go to tool", "الانتقال لأداة"), "Ctrl+1 … Ctrl+9".into()))
+                    .child(Self::row(&i18n::tr("Next / previous tool", "الأداة التالية / السابقة"), "Ctrl+Tab / Ctrl+Shift+Tab".into()))
+                    .child(Self::row(&i18n::tr("Close palette", "إغلاق البحث"), "Esc".into())),
+            )
             .child(file_row(
                 &i18n::tr("QPDF executable (blank = auto-detect)", "ملف QPDF التنفيذي (فارغ = كشف تلقائي)"),
                 self.chosen.as_ref(),

@@ -5,7 +5,10 @@ use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
 use crate::application::{organize_pdf, OrganizeReport, EngineHandle};
 use crate::domain::error::AppError;
 use crate::domain::page_range::PageRange;
-use crate::presentation::components::button::button;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+
+use crate::presentation::components::button::{button, button_with_icon};
 use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::file_row;
 use crate::presentation::components::text_input::TextInput;
@@ -141,8 +144,9 @@ impl Render for OrganizeView {
             ))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
-                    button(
+                    button_with_icon(
                         "organize-run",
+                        Icon::new(IconName::Layers),
                         if running { crate::presentation::i18n::tr("Organizing…", "جارٍ التنظيم…") } else { crate::presentation::i18n::tr("Organize Pages", "تنظيم الصفحات") },
                         true,
                         move |_, _, cx| {
