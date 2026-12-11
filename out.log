@@ -1,7 +1,0 @@
-[2m2026-12-11T14:16:05.885126Z[0m [32m INFO[0m [2mgpdf_studio[0m[2m:[0m gpdf-studio starting
-[2m2026-12-11T14:16:05.911392Z[0m [32m INFO[0m [2mgpdf_studio[0m[2m:[0m qpdf 12.4.1 found at C:\Program Files\qpdf 12.4.1\bin\qpdf.exe
-[2m2026-12-11T14:16:05.916209Z[0m [32m INFO[0m [2mgpui_platform_windows::direct_write[0m[2m:[0m Use Segoe UI as UI font.
-[2m2026-12-11T14:16:05.946577Z[0m [31mERROR[0m [2m[0m[2m:[0m The application requested an operation that depends on an SDK component that is missing or mismatched. (0x887A002D)
-[2m2026-12-11T14:16:05.949031Z[0m [33m WARN[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Failed to get DXGI debug interface. DirectX debugging features will be disabled.
-[2m2026-12-11T14:16:05.959160Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Using GPU: Intel(R) UHD Graphics 620
-[2m2026-12-11T14:16:06.005368Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
