@@ -106,9 +106,14 @@ impl Theme {
     }
 
     pub fn app_bg() -> gpui_kit::Div {
-        // Transparent root lets the Windows 11 Mica backdrop show through
-        // (WindowOptions.window_background = MicaBackdrop).
-        div().size_full()
+        // Transparent root lets the Windows 11 Mica backdrop show through in
+        // dark mode; in light mode Mica follows the system (possibly dark),
+        // so use a solid light background to match the theme.
+        if Self::is_dark() {
+            div().size_full()
+        } else {
+            div().bg(rgb(Self::bg())).size_full()
+        }
     }
 
     /// Standard bordered content panel used by every tool's status area.

@@ -297,7 +297,7 @@ impl Element for TextElement {
         let run = TextRun {
             len: display.len(),
             font: style.font(),
-            color: if empty { rgb(Theme::text_muted()).into() } else { style.color },
+            color: if empty { rgb(Theme::text_muted()).into() } else { rgb(Theme::text()).into() },
             background_color: None,
             underline: None,
             strikethrough: None,
