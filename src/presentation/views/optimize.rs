@@ -196,6 +196,23 @@ impl Render for OptimizeView {
             .child(div().max_w(px(200.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(level_input.clone()))
             .child(div().flex().flex_row().gap_3().items_center().child(Self::label(&crate::presentation::i18n::tr("Optimize images (JPEG, size-guarded)", "تحسين الصور (JPEG بأمان الحجم)"))).child(button("opt-images", if images { crate::presentation::i18n::tr("On", "مفعّل") } else { crate::presentation::i18n::tr("Off", "معطّل") }, images, move |_, _, cx| { img_entity.update(cx, |v, cx| { v.images = !v.images; cx.notify(); }); })))
             .when(images, |root| root.child(Self::label(&crate::presentation::i18n::tr("JPEG quality", "جودة JPEG"))).child(div().max_w(px(200.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(jpeg_input.clone())))
+            .child(file_row(
+                &crate::presentation::i18n::tr("Output file", "ملف الإخراج"),
+                self.output.as_ref(),
+                &crate::presentation::i18n::tr("No output chosen", "لم يتم اختيار مخرج"),
+                move |_, _, cx| {
+                    if let Some(p) = rfd::FileDialog::new()
+                        .add_filter("PDF", &["pdf"])
+                        .set_file_name("optimized.pdf")
+                        .save_file()
+                    {
+                        out_entity.update(cx, |v, cx| {
+                            v.output = Some(p);
+                            cx.notify();
+                        });
+                    }
+                },
+            ))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(

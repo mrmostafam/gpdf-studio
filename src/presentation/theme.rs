@@ -23,16 +23,16 @@ impl Theme {
     }
 
     pub fn bg() -> u32 {
-        Self::pick(0x141418, 0xf4f4f7)
+        Self::pick(0x101014, 0xf2f2f6)
     }
     pub fn sidebar_bg() -> u32 {
-        Self::pick(0x1b1b21, 0xe9e9f0)
+        Self::pick(0x17171d, 0xe7e7ef)
     }
     pub fn panel_bg() -> u32 {
-        Self::pick(0x1e1e26, 0xffffff)
+        Self::pick(0x22222d, 0xffffff)
     }
     pub fn border() -> u32 {
-        Self::pick(0x2c2c38, 0xd5d5df)
+        Self::pick(0x343442, 0xd9d9e4)
     }
     pub fn accent() -> u32 {
         if let Some(c) = *ACCENT_OVERRIDE.read().unwrap() {
@@ -72,7 +72,11 @@ impl Theme {
         Self::pick(0x8f74ff, 0x5a3df0)
     }
     pub fn hover_bg() -> u32 {
-        Self::pick(0x2b2b38, 0xe3e3ee)
+        Self::pick(0x2c2c3a, 0xe4e4f0)
+    }
+    /// Accent color at ~18% alpha (RRGGBBAA) for selected tiles/chips.
+    pub fn accent_tint() -> u32 {
+        (Self::accent() << 8) | 0x2e
     }
     pub fn success() -> u32 {
         0x46a758
@@ -87,7 +91,7 @@ impl Theme {
         Self::pick(0xf2f2f7, 0x17171f)
     }
     pub fn text_muted() -> u32 {
-        Self::pick(0x9a9aad, 0x656576)
+        Self::pick(0xa8a8bc, 0x5f5f73)
     }
 
     pub fn app_bg() -> gpui_kit::Div {

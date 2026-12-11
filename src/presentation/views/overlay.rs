@@ -144,6 +144,37 @@ impl Render for OverlayView {
             .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(from_input.clone()))
             .child(Self::label(&crate::presentation::i18n::tr("Base pages to stamp (blank = matching)", "صفحات الأساس المراد الختم عليها (فارغ = مطابقة)")))
             .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(to_input.clone()))
+            .child(file_row(
+                &crate::presentation::i18n::tr("Overlay/underlay PDF (stamp)", "PDF الختم"),
+                self.overlay_picked.as_ref(),
+                &crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
+                move |_, _, cx| {
+                    if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                        over_entity.update(cx, |v, cx| {
+                            v.overlay_picked = Some(p);
+                            v.status = Status::Idle;
+                            cx.notify();
+                        });
+                    }
+                },
+            ))
+            .child(file_row(
+                &crate::presentation::i18n::tr("Output file", "ملف الإخراج"),
+                self.output.as_ref(),
+                &crate::presentation::i18n::tr("No output chosen", "لم يتم اختيار مخرج"),
+                move |_, _, cx| {
+                    if let Some(p) = rfd::FileDialog::new()
+                        .add_filter("PDF", &["pdf"])
+                        .set_file_name("stamped.pdf")
+                        .save_file()
+                    {
+                        out_entity.update(cx, |v, cx| {
+                            v.output = Some(p);
+                            cx.notify();
+                        });
+                    }
+                },
+            ))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(

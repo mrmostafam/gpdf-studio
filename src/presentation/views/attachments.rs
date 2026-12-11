@@ -198,6 +198,36 @@ impl Render for AttachmentsView {
             .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(filename_input.clone()))
             .child(Self::label(&crate::presentation::i18n::tr("Description (optional)", "الوصف (اختياري)")))
             .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(desc_input.clone()))
+            .child(file_row(
+                &crate::presentation::i18n::tr("File to embed", "الملف المراد تضمينه"),
+                self.attach_file.as_ref(),
+                &crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
+                move |_, _, cx| {
+                    if let Some(p) = rfd::FileDialog::new().pick_file() {
+                        attach_entity.update(cx, |v, cx| {
+                            v.attach_file = Some(p);
+                            cx.notify();
+                        });
+                    }
+                },
+            ))
+            .child(file_row(
+                &crate::presentation::i18n::tr("Output PDF", "PDF الإخراج"),
+                self.output.as_ref(),
+                &crate::presentation::i18n::tr("No output chosen", "لم يتم اختيار مخرج"),
+                move |_, _, cx| {
+                    if let Some(p) = rfd::FileDialog::new()
+                        .add_filter("PDF", &["pdf"])
+                        .set_file_name("with-attachment.pdf")
+                        .save_file()
+                    {
+                        out_entity.update(cx, |v, cx| {
+                            v.output = Some(p);
+                            cx.notify();
+                        });
+                    }
+                },
+            ))
             .child(
                 div().flex().flex_row().gap_3().items_center()
                     .child(button(

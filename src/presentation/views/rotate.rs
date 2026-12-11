@@ -158,6 +158,23 @@ impl Render for RotateView {
             )
             .child(Self::label(&crate::presentation::i18n::tr("Pages to rotate (blank = all pages)", "الصفحات المراد تدويرها (فارغ = كل الصفحات)")))
             .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(range_input.clone()))
+            .child(file_row(
+                &crate::presentation::i18n::tr("Output file", "ملف الإخراج"),
+                self.output.as_ref(),
+                &crate::presentation::i18n::tr("No output chosen", "لم يتم اختيار مخرج"),
+                move |_, _, cx| {
+                    if let Some(p) = rfd::FileDialog::new()
+                        .add_filter("PDF", &["pdf"])
+                        .set_file_name("rotated.pdf")
+                        .save_file()
+                    {
+                        out_entity.update(cx, |v, cx| {
+                            v.output = Some(p);
+                            cx.notify();
+                        });
+                    }
+                },
+            ))
             .child(
                 div().flex().flex_row().gap_3().items_center().child(
                     button(

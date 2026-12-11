@@ -321,6 +321,7 @@ impl ShellView {
         div()
             .id(format!("home-{}", tool.title()))
             .flex_1()
+            .h(px(136.0))
             .p_4()
             .rounded_md()
             .bg(rgb(Theme::panel_bg()))
@@ -351,11 +352,6 @@ impl ShellView {
 
     fn home(&self, cx: &mut Context<Self>, cols: usize) -> gpui_kit::Div {
         let entity = cx.entity();
-        let tools: Vec<Tool> = Tool::ALL
-            .iter()
-            .copied()
-            .filter(|t| !matches!(t, Tool::Home | Tool::Settings))
-            .collect();
         let qpdf_big = {
             let guard = self.engine.lock().unwrap();
             match guard.as_ref() {
@@ -369,30 +365,65 @@ impl ShellView {
         let stat = |big: String, label: String, icon: Icon| {
             div()
                 .flex_1()
-                .p_4()
-                .rounded_md()
+                .px_4()
+                .py_4()
+                .flex()
+                .flex_col()
+                .child(
+                    div().flex().flex_row().items_center().gap_2()
+                        .child(icon.size(px(18.0)).text_color(rgb(Theme::accent())))
+                        .child(div().text_xl().text_color(rgb(Theme::text())).child(big)),
+                )
+                .child(div().mt_1().text_sm().text_color(rgb(Theme::text_muted())).child(label))
+        };
+        let divider = || div().w(px(1.0)).my_3().bg(rgb(Theme::border()));
+        let mut root = div().flex().flex_col().gap_5().w_full().child(
+            div()
+                .flex()
+                .flex_row()
+                .rounded_lg()
                 .bg(rgb(Theme::panel_bg()))
                 .border_1()
                 .border_color(rgb(Theme::border()))
                 .shadow_sm()
-                .child(icon.size(px(20.0)).text_color(rgb(Theme::accent())))
-                .child(div().mt_2().text_2xl().text_color(rgb(Theme::text())).child(big))
-                .child(div().mt_1().text_sm().text_color(rgb(Theme::text_muted())).child(label))
-        };
-        let mut grid = div().flex().flex_col().gap_3().w_full().child(
-            div().flex().flex_row().gap_3()
                 .child(stat(qpdf_big, crate::presentation::i18n::tr("QPDF version", "إصدار QPDF"), Icon::new(IconName::FileText)))
-                .child(stat(format!("{}", tools.len()), crate::presentation::i18n::tr("PDF tools", "أداة PDF"), Icon::new(IconName::LayoutGrid)))
+                .child(divider())
+                .child(stat("13".into(), crate::presentation::i18n::tr("PDF tools", "أداة PDF"), Icon::new(IconName::LayoutGrid)))
+                .child(divider())
                 .child(stat("AES-256".into(), crate::presentation::i18n::tr("Encryption", "التشفير"), Icon::new(IconName::Lock))),
         );
-        for (i, row) in tools.chunks(cols.max(1)).enumerate() {
-            let mut r = div().flex().flex_row().gap_3();
-            for (j, t) in row.iter().enumerate() {
-                r = r.child(Self::tool_card(entity.clone(), *t, i * cols + j));
+        let groups: [(&str, &str, &[Tool]); 3] = [
+            (
+                "CREATE",
+                "إنشاء",
+                &[Tool::Merge, Tool::Split, Tool::Extract, Tool::Organize, Tool::Attachments, Tool::Overlay],
+            ),
+            ("PROTECT & OPTIMIZE", "حماية وتحسين", &[Tool::Encrypt, Tool::Decrypt, Tool::Optimize]),
+            ("INSPECT", "فحص", &[Tool::Info, Tool::Validate, Tool::DeepInspect]),
+        ];
+        let mut index = 0usize;
+        for (en, ar, group_tools) in groups {
+            let mut section = div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(Theme::text_muted()))
+                        .child(crate::presentation::i18n::tr(en, ar)),
+                );
+            for row in group_tools.chunks(cols.max(1)) {
+                let mut r = div().flex().flex_row().gap_3();
+                for t in row {
+                    r = r.child(Self::tool_card(entity.clone(), *t, index));
+                    index += 1;
+                }
+                section = section.child(r);
             }
-            grid = grid.child(r);
+            root = root.child(section);
         }
-        grid
+        root
     }
 
     fn sidebar_item(entity: Entity<Self>, tool: Tool, selected: bool, compact: bool) -> impl IntoElement {
@@ -426,20 +457,30 @@ impl ShellView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(if selected { rgb(Theme::accent()) } else { rgb(Theme::sidebar_bg()) })
+                        .bg(if selected { rgb(Theme::accent_tint()) } else { rgb(Theme::sidebar_bg()) })
                         .child(
                             tool_icon(tool)
                                 .size(px(18.0))
-                                .text_color(rgb(if selected { 0xffffff } else { Theme::text_muted() })),
+                                .text_color(rgb(if selected { Theme::accent() } else { Theme::text_muted() })),
                         ),
                 );
         } else {
             item = item
                 .px_3()
                 .child(
-                    tool_icon(tool)
-                        .size(px(18.0))
-                        .text_color(rgb(if selected { Theme::accent() } else { Theme::text_muted() })),
+                    div()
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .rounded_md()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(if selected { rgb(Theme::accent_tint()) } else { rgb(Theme::sidebar_bg()) })
+                        .child(
+                            tool_icon(tool)
+                                .size(px(16.0))
+                                .text_color(rgb(if selected { Theme::accent() } else { Theme::text_muted() })),
+                        ),
                 )
                 .child(crate::presentation::i18n::tool_title(tool));
         }
@@ -581,7 +622,7 @@ impl ShellView {
             .child(div().text_sm().text_color(rgb(Theme::text())).child("GPDF Studio"))
             .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
             .child(
-                div().id("win-search").px_3().py_1().rounded_full().cursor_pointer()
+                div().id("win-search").w(px(300.0)).px_3().py_1().rounded_full().cursor_pointer()
                     .flex().flex_row().items_center().gap_1()
                     .border_1().border_color(rgb(Theme::border()))
                     .text_xs().text_color(rgb(Theme::text_muted()))
@@ -595,10 +636,13 @@ impl ShellView {
                         }
                     })
                     .child(Icon::new(IconName::Search).size(px(12.0)).text_color(rgb(Theme::text_muted())))
-                    .child("Search tools  Ctrl+K"),
+                    .child("Search tools")
+                    .child(div().flex_1())
+                    .child(div().text_xs().text_color(rgb(Theme::text_muted())).child("Ctrl+K")),
             )
             .child(
-                div().id("win-min").px_3().py_1().rounded_md().cursor_pointer()
+                div().id("win-min").h_full().px_4().cursor_pointer()
+                    .flex().flex_row().items_center()
                     .window_control_area(WindowControlArea::Min)
                     .text_color(rgb(Theme::text_muted()))
                     .hover(|s| s.bg(rgb(Theme::hover_bg())).text_color(rgb(Theme::text())))
@@ -606,7 +650,8 @@ impl ShellView {
                     .child(Icon::new(IconName::Minus).size(px(16.0)).text_color(rgb(Theme::text_muted()))),
             )
             .child(
-                div().id("win-max").px_3().py_1().rounded_md().cursor_pointer()
+                div().id("win-max").h_full().px_4().cursor_pointer()
+                    .flex().flex_row().items_center()
                     .window_control_area(WindowControlArea::Max)
                     .text_color(rgb(Theme::text_muted()))
                     .hover(|s| s.bg(rgb(Theme::hover_bg())).text_color(rgb(Theme::text())))
@@ -638,7 +683,8 @@ impl ShellView {
                     .child(Icon::new(IconName::Square).size(px(16.0)).text_color(rgb(Theme::text_muted()))),
             )
             .child(
-                div().id("win-close").px_3().py_1().rounded_md().cursor_pointer()
+                div().id("win-close").h_full().px_4().cursor_pointer()
+                    .flex().flex_row().items_center()
                     .window_control_area(WindowControlArea::Close)
                     .text_color(rgb(Theme::text_muted()))
                     .hover(|s| s.bg(rgb(Theme::error())).text_color(rgb(0xffffff)))
@@ -861,7 +907,17 @@ impl Render for ShellView {
                         .track_scroll(&self.scroll_handle)
                         .overflow_y_scroll()
                         .on_drop::<ExternalPaths>(Self::drop_handler(entity.clone()))
-                        .child(div().p_8().child(self.workspace(cx, cols))),
+                        .child(
+                            div()
+                                .p_8()
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .max_w(px(860.0))
+                                        .when(crate::presentation::i18n::is_ar(), |d| d.ml_auto())
+                                        .child(self.workspace(cx, cols)),
+                                ),
+                        ),
                 )
                 .when(scrollbar.is_some(), |c| c.child(scrollbar.unwrap())),
         );
