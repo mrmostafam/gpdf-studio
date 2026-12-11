@@ -7,6 +7,8 @@ use crate::domain::operation::Operation;
 pub struct ProcessOutput {
     pub exit_code: i32,
     pub stdout: String,
+    /// Raw stdout bytes (binary-safe; stdout is the lossy view).
+    pub stdout_bytes: Vec<u8>,
     pub stderr: String,
 }
 

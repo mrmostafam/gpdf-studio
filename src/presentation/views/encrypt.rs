@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
 
-use crate::application::{encrypt_pdf, EncryptReport, EngineHandle};
+use crate::application::{copy_encryption, encrypt_pdf, EncryptReport, EngineHandle};
 use crate::domain::error::AppError;
 use crate::domain::operation::{ModifyLevel, Permissions, PrintLevel};
 use crate::presentation::components::button::button;
@@ -30,6 +30,13 @@ pub struct EncryptView {
     extract: bool,
     annotate: bool,
     form: bool,
+    accessibility: bool,
+    assemble: bool,
+    modify_other: bool,
+    cleartext_metadata: bool,
+    copy_mode: bool,
+    copy_source: Option<PathBuf>,
+    copy_pw_input: Entity<TextInput>,
     status: Status,
     task: Option<Task<()>>,
 }
@@ -48,6 +55,13 @@ impl EncryptView {
             extract: true,
             annotate: true,
             form: true,
+            accessibility: true,
+            assemble: true,
+            modify_other: true,
+            cleartext_metadata: false,
+            copy_mode: false,
+            copy_source: None,
+            copy_pw_input: cx.new(|cx| TextInput::new(cx, "Source file password (if any)", true)),
             status: Status::Idle,
             task: None,
         }
@@ -64,6 +78,10 @@ impl EncryptView {
             modify: self.modify,
             annotate: self.annotate,
             form: self.form,
+            accessibility: self.accessibility,
+            assemble: self.assemble,
+            modify_other: self.modify_other,
+            cleartext_metadata: self.cleartext_metadata,
         }
     }
 
@@ -142,6 +160,10 @@ impl Render for EncryptView {
         let confirm_input = self.confirm_input.clone();
         let owner_input = self.owner_input.clone();
         let permissions = self.permissions();
+        let copy_mode = self.copy_mode;
+        let copy_source = self.copy_source.clone();
+        let copy_pw_input = self.copy_pw_input.clone();
+        let src_entity = cx.entity();
         let user_len = self.user_input.read(cx).content().chars().count();
         let running = matches!(self.status, Status::Running);
 
@@ -200,6 +222,12 @@ impl Render for EncryptView {
             .child(Self::allow_row(cx.entity(), "enc-extract", "Copy text / extract content", self.extract, |v, b| v.extract = b))
             .child(Self::allow_row(cx.entity(), "enc-annotate", "Add / edit annotations", self.annotate, |v, b| v.annotate = b))
             .child(Self::allow_row(cx.entity(), "enc-form", "Fill form fields", self.form, |v, b| v.form = b))
+            .child(Self::allow_row(cx.entity(), "enc-accessibility", "Accessibility extraction", self.accessibility, |v, b| v.accessibility = b))
+            .child(Self::allow_row(cx.entity(), "enc-assemble", "Assemble document", self.assemble, |v, b| v.assemble = b))
+            .child(Self::allow_row(cx.entity(), "enc-modother", "Other modifications", self.modify_other, |v, b| v.modify_other = b))
+            .child(Self::allow_row(cx.entity(), "enc-cleartext", "Leave metadata unencrypted", self.cleartext_metadata, |v, b| v.cleartext_metadata = b))
+            .child(div().flex().flex_row().gap_3().items_center().child(button("enc-copymode", if self.copy_mode { "Copy encryption from file: On" } else { "Copy encryption from file: Off" }, self.copy_mode, { let e = cx.entity(); move |_, _, cx| e.update(cx, |v, cx| { v.copy_mode = !v.copy_mode; cx.notify(); }) })))
+            .when(self.copy_mode, |root| root.child(file_row("Source PDF (copy encryption from)", self.copy_source.as_ref(), "No source chosen", move |_, _, cx| { if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() { src_entity.update(cx, |v, cx| { v.copy_source = Some(p); cx.notify(); }); } })).child(div().max_w(px(320.0)).child(copy_pw_input.clone())))
             .child(file_row(
                 "Output file",
                 self.output.as_ref(),
@@ -227,6 +255,7 @@ impl Render for EncryptView {
                             let user_pw = user_input.read(cx).content().to_string();
                             let confirm = confirm_input.read(cx).content().to_string();
                             let owner_pw = owner_input.read(cx).content().to_string();
+                            let copy_pw = copy_pw_input.read(cx).content().to_string();
                             let mut fail = |msg: String| {
                                 entity.update(cx, |v, cx| {
                                     v.status = Status::Failed { message: msg, details: None };
@@ -249,9 +278,14 @@ impl Render for EncryptView {
                                 fail("User passwords do not match. Type the same password twice.".into());
                                 return;
                             }
+                            if copy_mode && copy_source.is_none() {
+                                fail("Choose a source PDF to copy encryption from".into());
+                                return;
+                            }
+                            let copy_source = copy_source.clone();
                             let permissions = permissions.clone();
                             let work = cx.background_executor().spawn(async move {
-                                encrypt_pdf(engine.as_ref(), &input, &output, &user_pw, &owner_pw, permissions)
+                                if copy_mode { copy_encryption(engine.as_ref(), &input, copy_source.as_ref().unwrap(), if copy_pw.is_empty() { None } else { Some(copy_pw) }, &output).map(|r| EncryptReport { output: r.output, warnings: vec![] }) } else { encrypt_pdf(engine.as_ref(), &input, &output, &user_pw, &owner_pw, permissions) }
                             });
                             let entity2 = entity.clone();
                             entity.update(cx, |v, cx| {

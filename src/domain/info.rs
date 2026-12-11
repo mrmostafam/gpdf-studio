@@ -7,4 +7,6 @@ pub struct PdfInfo {
     pub encrypted: bool,
     pub linearized: Option<bool>,
     pub file_size: Option<u64>,
+    /// Human-readable permission summary when encrypted (from --json capabilities).
+    pub capabilities: Option<String>,
 }

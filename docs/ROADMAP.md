@@ -12,7 +12,7 @@
       exit-code/stderr → `AppError` mapping, encrypt via `@argfile` / decrypt via
       `--password-file` (secrets never in argv, temp files cleaned). 16 unit tests pass;
       all op shapes verified against real QPDF 12.4.1.
-- [x] **Phase 4** — Operations in order: Info ✅ → Validate ✅ → Merge ✅ → Split ✅ → Rotate ✅ →
+- [x] **Phase 4** — Operations in order: Info ✅ → Validate ✅ → Merge ✅ → Split ✅ → Rotate ✅ → Extract ✅ → Attachments ✅ → Overlay ✅ →
       Organize ✅ → Encrypt ✅ → Decrypt ✅ → Optimize ✅ (all 9 tools live)
   - Info: file picker + async inspect (background executor), pages/version/encrypted/
     linearized/size rows, typed errors + expandable details; encrypted files report

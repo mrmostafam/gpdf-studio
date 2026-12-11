@@ -136,7 +136,7 @@ impl Render for SettingsView {
             .child(file_row(
                 i18n::tr("QPDF executable (blank = auto-detect)", "ملف QPDF التنفيذي (فارغ = كشف تلقائي)"),
                 self.chosen.as_ref(),
-                i18n::tr("Auto-detect from PATH", "??? ?????? ?? PATH"),
+                i18n::tr("Auto-detect from PATH", "كشف تلقائي من PATH"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new().pick_file() {
                         browse_entity.update(cx, |v, cx| {
@@ -148,7 +148,7 @@ impl Render for SettingsView {
             ))
             .child(
                 div().flex().flex_row().gap_3().items_center()
-                    .child(button("settings-save", i18n::tr("Save & Apply", "??? ??????"), true, {
+                    .child(button("settings-save", i18n::tr("Save & Apply", "حفظ وتطبيق"), true, {
                         let entity = entity.clone();
                         move |_, _, cx| {
                             let chosen = entity.read(cx).chosen.clone();
@@ -158,7 +158,7 @@ impl Render for SettingsView {
                             });
                         }
                     }))
-                    .child(button("settings-reset", i18n::tr("Reset to Auto-detect", "????? ????? ????? ????????"), false, {
+                    .child(button("settings-reset", i18n::tr("Reset to Auto-detect", "إعادة تعيين للكشف التلقائي"), false, {
                         let entity = entity.clone();
                         move |_, _, cx| {
                             entity.update(cx, |v, cx| {

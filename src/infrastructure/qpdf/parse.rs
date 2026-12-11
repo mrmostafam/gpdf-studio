@@ -62,6 +62,57 @@ pub fn linearized(check_text: &str) -> Option<bool> {
     }
 }
 
+
+/// Permission summary from `--json` `encrypt.capabilities`, e.g.
+/// "Printing: full - Copy text: no - Editing: forms".
+pub fn capabilities(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let caps = v.get("encrypt")?.get("capabilities")?;
+    let b = |k: &str| caps.get(k).and_then(|x| x.as_bool());
+    let print = match (b("printhigh"), b("printlow")) {
+        (Some(true), _) => "full",
+        (_, Some(true)) => "low",
+        _ => "none",
+    };
+    let yesno = |v: Option<bool>| match v { Some(true) => "yes", Some(false) => "no", None => "?" };
+    Some(format!(
+        "Printing: {print} - Copy/extract: {} - Edit: {} - Annotations: {} - Forms: {}",
+        yesno(b("extract")),
+        yesno(b("modify")),
+        yesno(b("modifyannotations")),
+        yesno(b("modifyforms")),
+    ))
+}
+
+/// One embedded file from `--verbose --list-attachments` output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentInfo {
+    pub key: String,
+    pub filename: Option<String>,
+    pub description: Option<String>,
+}
+
+/// Parse `key -> obj,gen` lines plus indented `description:` / `preferred name:`.
+pub fn attachments(text: &str) -> Vec<AttachmentInfo> {
+    let mut out: Vec<AttachmentInfo> = Vec::new();
+    for line in text.lines() {
+        if let Some((key, _)) = line.split_once(" -> ") {
+            if !key.starts_with(char::is_whitespace) && !key.is_empty() {
+                out.push(AttachmentInfo { key: key.trim().to_string(), filename: None, description: None });
+                continue;
+            }
+        }
+        let trimmed = line.trim();
+        if let Some(cur) = out.last_mut() {
+            if let Some(d) = trimmed.strip_prefix("description:") {
+                cur.description = Some(d.trim().to_string());
+            } else if let Some(n) = trimmed.strip_prefix("preferred name:") {
+                cur.filename = Some(n.trim().to_string());
+            }
+        }
+    }
+    out
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,7 +123,7 @@ mod tests {
     }
 
     fn out(code: i32, stderr: &str) -> ProcessOutput {
-        ProcessOutput { exit_code: code, stdout: String::new(), stderr: stderr.into() }
+        ProcessOutput { exit_code: code, stdout: String::new(), stdout_bytes: Vec::new(), stderr: stderr.into() }
     }
 
     #[test]
@@ -91,6 +142,7 @@ mod tests {
             input: PathBuf::from("in.pdf"),
             output: PathBuf::from("out.pdf"),
             password: "wrong".into(),
+            remove_restrictions: false,
         };
         assert!(matches!(map_result(&dec, out(2, "invalid password")), Err(AppError::IncorrectPassword)));
     }

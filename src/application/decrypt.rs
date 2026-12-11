@@ -17,6 +17,7 @@ pub fn decrypt_pdf(
     engine: &dyn PdfEngine,
     input: &Path,
     password: &str,
+    remove_restrictions: bool,
     output: &Path,
 ) -> AppResult<DecryptReport> {
     if password.is_empty() {
@@ -26,6 +27,7 @@ pub fn decrypt_pdf(
         input: input.to_path_buf(),
         output: output.to_path_buf(),
         password: password.to_string(),
+        remove_restrictions,
     };
     engine.run(&op)?;
     Ok(DecryptReport { output: output.to_path_buf() })

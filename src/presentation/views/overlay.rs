@@ -1,0 +1,237 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
+
+use crate::application::{overlay_pdf, OverlayReport, EngineHandle, PdfEngine};
+use crate::domain::error::AppError;
+use crate::domain::page_range::PageRange;
+use crate::presentation::components::button::button;
+use crate::presentation::components::file_row::file_row;
+use crate::presentation::components::text_input::TextInput;
+use crate::presentation::theme::Theme;
+
+enum Status {
+    Idle,
+    Running,
+    Done(OverlayReport),
+    Failed { message: String, details: Option<String> },
+}
+
+/// Overlay/Underlay tool: stamp pages from one PDF onto another.
+pub struct OverlayView {
+    engine: EngineHandle,
+    picked: Option<PathBuf>,
+    overlay_picked: Option<PathBuf>,
+    output: Option<PathBuf>,
+    under: bool,
+    from_input: Entity<TextInput>,
+    to_input: Entity<TextInput>,
+    status: Status,
+    task: Option<Task<()>>,
+}
+
+impl OverlayView {
+    pub fn new(cx: &mut Context<Self>, engine: EngineHandle) -> Self {
+        Self {
+            engine,
+            picked: None,
+            overlay_picked: None,
+            output: None,
+            under: false,
+            from_input: cx.new(|cx| TextInput::new(cx, "All pages (e.g. 1-3)", false)),
+            to_input: cx.new(|cx| TextInput::new(cx, "Matching pages (e.g. 1-5)", false)),
+            status: Status::Idle,
+            task: None,
+        }
+    }
+
+    fn label(text: &str) -> gpui::Div {
+        div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
+    }
+
+    fn status_panel(&self) -> gpui::Div {
+        let mut panel = Theme::panel();
+        panel = match &self.status {
+            Status::Idle => panel.child(
+                div().text_color(rgb(Theme::text_muted()))
+                    .child("Place watermark/stamp pages over (or under) your document pages."),
+            ),
+            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Applying…")),
+            Status::Done(report) => panel
+                .child(div().text_color(rgb(0x46a758)).child("Overlay complete"))
+                .child(
+                    div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
+                        .child(format!("{} → {}", if report.under { "Underlaid" } else { "Overlaid" }, report.output.display())),
+                ),
+            Status::Failed { message, details } => {
+                panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
+                if let Some(d) = details {
+                    panel = panel.child(
+                        div().mt_2().text_sm().text_color(rgb(Theme::text_muted())).child(d.clone()),
+                    );
+                }
+                panel
+            }
+        };
+        panel
+    }
+}
+
+impl Render for OverlayView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        let browse_entity = cx.entity();
+        let over_entity = cx.entity();
+        let out_entity = cx.entity();
+        let mode_entity = cx.entity();
+        let engine = self.engine.lock().unwrap().clone();
+        let picked = self.picked.clone();
+        let overlay_picked = self.overlay_picked.clone();
+        let output = self.output.clone();
+        let from_input = self.from_input.clone();
+        let to_input = self.to_input.clone();
+        let under = self.under;
+        let running = matches!(self.status, Status::Running);
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .max_w(px(640.0))
+            .child(file_row(
+                "Base PDF",
+                self.picked.as_ref(),
+                "No file selected",
+                move |_, _, cx| {
+                    if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                        browse_entity.update(cx, |v, cx| {
+                            v.picked = Some(p);
+                            v.status = Status::Idle;
+                            cx.notify();
+                        });
+                    }
+                },
+            ))
+            .child(file_row(
+                "Overlay/underlay PDF (stamp)",
+                self.overlay_picked.as_ref(),
+                "No file selected",
+                move |_, _, cx| {
+                    if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                        over_entity.update(cx, |v, cx| {
+                            v.overlay_picked = Some(p);
+                            v.status = Status::Idle;
+                            cx.notify();
+                        });
+                    }
+                },
+            ))
+            .child(
+                div().flex().flex_row().gap_3().items_center()
+                    .child(button("overlay-mode-over", "Over (on top)", !under, {
+                        let e = mode_entity.clone();
+                        move |_, _, cx| e.update(cx, |v, cx| { v.under = false; cx.notify(); })
+                    }))
+                    .child(button("overlay-mode-under", "Under (behind)", under, {
+                        let e = mode_entity.clone();
+                        move |_, _, cx| e.update(cx, |v, cx| { v.under = true; cx.notify(); })
+                    })),
+            )
+            .child(Self::label("Stamp pages (blank = all)"))
+            .child(div().max_w(px(320.0)).child(from_input.clone()))
+            .child(Self::label("Base pages to stamp (blank = matching)"))
+            .child(div().max_w(px(320.0)).child(to_input.clone()))
+            .child(file_row(
+                "Output file",
+                self.output.as_ref(),
+                "No output chosen",
+                move |_, _, cx| {
+                    if let Some(p) = rfd::FileDialog::new()
+                        .add_filter("PDF", &["pdf"])
+                        .set_file_name("stamped.pdf")
+                        .save_file()
+                    {
+                        out_entity.update(cx, |v, cx| {
+                            v.output = Some(p);
+                            cx.notify();
+                        });
+                    }
+                },
+            ))
+            .child(
+                div().flex().flex_row().gap_3().items_center().child(
+                    button(
+                        "overlay-run",
+                        if running { "Applying…" } else { "Apply Overlay" },
+                        true,
+                        move |_, _, cx| {
+                            let from_text = from_input.read(cx).content().trim().to_string();
+                            let to_text = to_input.read(cx).content().trim().to_string();
+                            let mut fail = |msg: String| {
+                                entity.update(cx, |v, cx| {
+                                    v.status = Status::Failed { message: msg, details: None };
+                                    cx.notify();
+                                });
+                            };
+                            let Some(input) = picked.clone() else {
+                                fail("Choose the base PDF first.".into());
+                                return;
+                            };
+                            let Some(overlay) = overlay_picked.clone() else {
+                                fail("Choose the overlay/underlay PDF first.".into());
+                                return;
+                            };
+                            let Some(output) = output.clone() else {
+                                fail("Choose an output file first.".into());
+                                return;
+                            };
+                            let Some(engine) = engine.clone() else {
+                                fail(AppError::QpdfNotFound.user_message());
+                                return;
+                            };
+                            let parse_opt = |s: &str| -> Result<Option<PageRange>, String> {
+                                if s.is_empty() {
+                                    Ok(None)
+                                } else {
+                                    PageRange::parse(s).map(Some).map_err(|e| e.user_message())
+                                }
+                            };
+                            let (from, to) = match (parse_opt(&from_text), parse_opt(&to_text)) {
+                                (Ok(f), Ok(t)) => (f, t),
+                                (Err(e), _) | (_, Err(e)) => {
+                                    fail(e);
+                                    return;
+                                }
+                            };
+                            let work = cx.background_executor().spawn(async move {
+                                overlay_pdf(engine.as_ref(), &input, &overlay, under, from, to, None, &output)
+                            });
+                            let entity2 = entity.clone();
+                            entity.update(cx, |v, cx| {
+                                v.status = Status::Running;
+                                v.task = Some(cx.spawn(async move |_, cx| {
+                                    let result = work.await;
+                                    cx.update(|cx| {
+                                        entity2.update(cx, |v, cx| {
+                                            v.status = match result {
+                                                Ok(report) => Status::Done(report),
+                                                Err(e) => Status::Failed {
+                                                    message: e.user_message(),
+                                                    details: e.details().map(str::to_owned),
+                                                },
+                                            };
+                                            v.task = None;
+                                            cx.notify();
+                                        });
+                                    });
+                                }));
+                                cx.notify();
+                            });
+                        },
+                    ),
+                ),
+            )
+            .child(self.status_panel())
+    }
+}

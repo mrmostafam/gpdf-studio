@@ -26,6 +26,7 @@ impl ProcessRunner for StdRunner {
         Ok(ProcessOutput {
             exit_code: output.status.code().unwrap_or(-1),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stdout_bytes: output.stdout.clone(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         })
     }
@@ -44,7 +45,7 @@ pub struct FakeRunner {
 impl FakeRunner {
     pub fn ok(stdout: &str) -> Self {
         Self {
-            output: ProcessOutput { exit_code: 0, stdout: stdout.into(), stderr: String::new() },
+            output: ProcessOutput { exit_code: 0, stdout: stdout.into(), stdout_bytes: stdout.as_bytes().to_vec(), stderr: String::new() },
             seen_args: Default::default(),
             seen_argfile: Default::default(),
         }

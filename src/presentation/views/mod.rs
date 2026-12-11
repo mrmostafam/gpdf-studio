@@ -1,15 +1,21 @@
+pub mod attachments;
 pub mod decrypt;
 pub mod encrypt;
+pub mod extract;
 pub mod info;
 pub mod merge;
 pub mod optimize;
 pub mod organize;
+pub mod overlay;
 pub mod rotate;
 pub mod settings;
 pub mod split;
 pub mod validate;
 
+pub use attachments::AttachmentsView;
 pub use decrypt::DecryptView;
+pub use extract::ExtractView;
+pub use overlay::OverlayView;
 pub use encrypt::EncryptView;
 pub use info::InfoView;
 pub use merge::MergeView;

@@ -7,6 +7,7 @@ use crate::domain::error::AppError;
 use crate::domain::operation::ObjectStreams;
 use crate::presentation::components::button::button;
 use crate::presentation::components::file_row::file_row;
+use crate::presentation::components::text_input::TextInput;
 use crate::presentation::theme::Theme;
 
 enum Status {
@@ -23,18 +24,26 @@ pub struct OptimizeView {
     output: Option<PathBuf>,
     linearize: bool,
     object_streams: ObjectStreams,
+    recompress: bool,
+    level_input: Entity<TextInput>,
+    images: bool,
+    jpeg_input: Entity<TextInput>,
     status: Status,
     task: Option<Task<()>>,
 }
 
 impl OptimizeView {
-    pub fn new(engine: EngineHandle) -> Self {
+    pub fn new(cx: &mut Context<Self>, engine: EngineHandle) -> Self {
         Self {
             engine,
             picked: None,
             output: None,
             linearize: true,
             object_streams: ObjectStreams::Generate,
+            recompress: false,
+            level_input: cx.new(|cx| TextInput::new(cx, "1-9, blank = default", false)),
+            images: false,
+            jpeg_input: cx.new(|cx| TextInput::new(cx, "0-100, blank = default", false)),
             status: Status::Idle,
             task: None,
         }
@@ -73,7 +82,7 @@ impl OptimizeView {
         panel = match &self.status {
             Status::Idle => panel.child(
                 div().text_color(rgb(Theme::text_muted()))
-                    .child("Structural optimization only: linearization, object streams, and stream compression. Images are not recompressed."),
+                    .child("Structural optimization: linearization, object streams, stream compression, optional flate recompression and size-guarded JPEG image optimization."),
             ),
             Status::Running => panel.child(div().text_color(rgb(Theme::text())).child("Optimizing…")),
             Status::Done(report) => {
@@ -113,10 +122,16 @@ impl Render for OptimizeView {
         let browse_entity = cx.entity();
         let out_entity = cx.entity();
         let lin_entity = cx.entity();
+        let rec_entity = cx.entity();
+        let img_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
         let picked = self.picked.clone();
         let output = self.output.clone();
         let linearize = self.linearize;
+        let recompress = self.recompress;
+        let level_input = self.level_input.clone();
+        let images = self.images;
+        let jpeg_input = self.jpeg_input.clone();
         let object_streams = self.object_streams;
         let running = matches!(self.status, Status::Running);
 
@@ -166,6 +181,11 @@ impl Render for OptimizeView {
                     .child(Self::mode_button(cx.entity(), ObjectStreams::Preserve, "Preserve", object_streams == ObjectStreams::Preserve))
                     .child(Self::mode_button(cx.entity(), ObjectStreams::Disable, "Disable (older readers)", object_streams == ObjectStreams::Disable)),
             )
+            .child(div().flex().flex_row().gap_3().items_center().child(Self::label("Recompress flate streams")).child(button("opt-recompress", if recompress { "On" } else { "Off" }, recompress, move |_, _, cx| { rec_entity.update(cx, |v, cx| { v.recompress = !v.recompress; cx.notify(); }); })))
+            .child(Self::label("Compression level"))
+            .child(div().max_w(px(200.0)).child(level_input.clone()))
+            .child(div().flex().flex_row().gap_3().items_center().child(Self::label("Optimize images (JPEG, size-guarded)")).child(button("opt-images", if images { "On" } else { "Off" }, images, move |_, _, cx| { img_entity.update(cx, |v, cx| { v.images = !v.images; cx.notify(); }); })))
+            .when(images, |root| root.child(Self::label("JPEG quality")).child(div().max_w(px(200.0)).child(jpeg_input.clone())))
             .child(file_row(
                 "Output file",
                 self.output.as_ref(),
@@ -190,6 +210,8 @@ impl Render for OptimizeView {
                         if running { "Optimizing…" } else { "Optimize PDF" },
                         true,
                         move |_, _, cx| {
+                            let level_text = level_input.read(cx).content().trim().to_string();
+                            let jpeg_text = jpeg_input.read(cx).content().trim().to_string();
                             let mut fail = |msg: String| {
                                 entity.update(cx, |v, cx| {
                                     v.status = Status::Failed { message: msg, details: None };
@@ -208,8 +230,10 @@ impl Render for OptimizeView {
                                 fail(AppError::QpdfNotFound.user_message());
                                 return;
                             };
+                            let level: Option<u8> = if level_text.is_empty() { None } else { match level_text.parse::<u8>() { Ok(n) if (1..=9).contains(&n) => Some(n), _ => { fail("Compression level must be 1-9 or blank.".into()); return; } } };
+                            let jpeg: Option<u8> = if jpeg_text.is_empty() { None } else { match jpeg_text.parse::<u8>() { Ok(n) if n <= 100 => Some(n), _ => { fail("JPEG quality must be 0-100 or blank.".into()); return; } } };
                             let work = cx.background_executor().spawn(async move {
-                                optimize_pdf(engine.as_ref(), &input, &output, linearize, object_streams)
+                                optimize_pdf(engine.as_ref(), &input, &output, linearize, object_streams, recompress, level, images, jpeg)
                             });
                             let entity2 = entity.clone();
                             entity.update(cx, |v, cx| {

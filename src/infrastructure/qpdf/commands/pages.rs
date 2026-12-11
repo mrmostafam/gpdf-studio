@@ -10,7 +10,7 @@ pub fn build(op: &Operation) -> AppResult<Vec<OsString>> {
         Operation::Split { input, output_dir, per_file, name_template } => {
             split(input, output_dir, *per_file, name_template)
         }
-        Operation::Organize { input, pages, output } => Ok(vec![
+        Operation::Organize { input, pages, output } | Operation::Extract { input, pages, output } => Ok(vec![
             os("--empty"),
             os("--pages"),
             flag("--file", input.display()),
@@ -19,10 +19,39 @@ pub fn build(op: &Operation) -> AppResult<Vec<OsString>> {
             os(output.as_os_str()),
         ]),
         Operation::Rotate { input, pages, degrees, output } => rotate(input, pages, *degrees, output),
+        Operation::Overlay { input, overlay_file, under, from, to, repeat, output } => Ok(overlay(input, overlay_file, *under, from, to, repeat, output)),
         _ => Err(AppError::Other("not a page operation".into())),
     }
 }
 
+
+fn overlay(
+    input: &std::path::Path,
+    overlay_file: &std::path::Path,
+    under: bool,
+    from: &Option<crate::domain::page_range::PageRange>,
+    to: &Option<crate::domain::page_range::PageRange>,
+    repeat: &Option<crate::domain::page_range::PageRange>,
+    output: &std::path::Path,
+) -> Vec<OsString> {
+    let mut args = vec![
+        os(input.as_os_str()),
+        os(if under { "--underlay" } else { "--overlay" }),
+        flag("--file", overlay_file.display()),
+    ];
+    if let Some(r) = from {
+        args.push(flag("--from", r.to_qpdf()));
+    }
+    if let Some(r) = to {
+        args.push(flag("--to", r.to_qpdf()));
+    }
+    if let Some(r) = repeat {
+        args.push(flag("--repeat", r.to_qpdf()));
+    }
+    args.push(os("--"));
+    args.push(os(output.as_os_str()));
+    args
+}
 fn merge(inputs: &[std::path::PathBuf], output: &std::path::Path) -> AppResult<Vec<OsString>> {
     if inputs.is_empty() {
         return Err(AppError::Other("merge needs at least one input file".into()));

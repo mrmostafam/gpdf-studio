@@ -22,6 +22,7 @@ pub struct DecryptView {
     picked: Option<PathBuf>,
     output: Option<PathBuf>,
     password_input: Entity<TextInput>,
+    remove_restrictions: bool,
     status: Status,
     task: Option<Task<()>>,
 }
@@ -33,6 +34,7 @@ impl DecryptView {
             picked: None,
             output: None,
             password_input: cx.new(|cx| TextInput::new(cx, "File password", true)),
+            remove_restrictions: false,
             status: Status::Idle,
             task: None,
         }
@@ -91,6 +93,8 @@ impl Render for DecryptView {
         let picked_for_out = self.picked.clone();
         let output = self.output.clone();
         let password_input = self.password_input.clone();
+        let remove_restrictions = self.remove_restrictions;
+        let rr_entity = cx.entity();
         let running = matches!(self.status, Status::Running);
 
         div()
@@ -119,6 +123,7 @@ impl Render for DecryptView {
             ))
             .child(Self::label("Password"))
             .child(div().max_w(px(320.0)).child(password_input.clone()))
+            .child(div().flex().flex_row().gap_3().items_center().child(Self::label("Also remove restrictions from signed files")).child(button("decrypt-rr", if self.remove_restrictions { "On" } else { "Off" }, self.remove_restrictions, move |_, _, cx| { rr_entity.update(cx, |v, cx| { v.remove_restrictions = !v.remove_restrictions; cx.notify(); }); })))
             .child(file_row(
                 "Output file",
                 self.output.as_ref(),
@@ -168,7 +173,7 @@ impl Render for DecryptView {
                                 return;
                             }
                             let work = cx.background_executor().spawn(async move {
-                                decrypt_pdf(engine.as_ref(), &input, &password, &output)
+                                decrypt_pdf(engine.as_ref(), &input, &password, remove_restrictions, &output)
                             });
                             let entity2 = entity.clone();
                             entity.update(cx, |v, cx| {

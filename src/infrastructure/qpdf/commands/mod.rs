@@ -18,8 +18,10 @@ pub struct BuildCtx {
 pub fn build(op: &Operation, ctx: &BuildCtx) -> AppResult<Vec<OsString>> {
     match op {
         Operation::Info { .. } | Operation::Validate { .. } | Operation::Encrypt { .. }
-        | Operation::Decrypt { .. } | Operation::Optimize { .. } => transform::build(op, ctx),
-        Operation::Merge { .. } | Operation::Split { .. } | Operation::Organize { .. }
+        | Operation::Decrypt { .. } | Operation::Optimize { .. }
+        | Operation::AddAttachment { .. } | Operation::ListAttachments { .. }
+        | Operation::ShowAttachment { .. } | Operation::CopyEncryption { .. } => transform::build(op, ctx),
+        Operation::Merge { .. } | Operation::Split { .. } | Operation::Organize { .. } | Operation::Extract { .. } | Operation::Overlay { .. }
         | Operation::Rotate { .. } => pages::build(op),
     }
 }

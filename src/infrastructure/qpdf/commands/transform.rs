@@ -1,4 +1,4 @@
-use std::ffi::OsString;
+﻿use std::ffi::OsString;
 
 use super::{flag, BuildCtx};
 use crate::domain::error::{AppError, AppResult};
@@ -11,10 +11,20 @@ pub fn build(op: &Operation, ctx: &BuildCtx) -> AppResult<Vec<OsString>> {
         Operation::Encrypt { input, output, user_pw, owner_pw, permissions } => {
             encrypt(input, output, user_pw, owner_pw, permissions)
         }
-        Operation::Decrypt { input, output, .. } => decrypt(input, output, ctx),
-        Operation::Optimize { input, output, linearize, object_streams } => {
-            optimize(input, output, *linearize, *object_streams)
+        Operation::CopyEncryption { input, output, source, source_password } => {
+            Ok(copy_encryption(input, output, source, source_password.as_deref()))
         }
+        Operation::Decrypt { input, output, remove_restrictions, .. } => {
+            decrypt(input, output, *remove_restrictions, ctx)
+        }
+        Operation::Optimize { input, output, linearize, object_streams, recompress_flate, compression_level, optimize_images, jpeg_quality } => {
+            Ok(optimize(input, output, *linearize, *object_streams, *recompress_flate, *compression_level, *optimize_images, *jpeg_quality))
+        }
+        Operation::AddAttachment { input, attachment, filename, description, output } => {
+            Ok(add_attachment(input, attachment, filename.as_deref(), description.as_deref(), output))
+        }
+        Operation::ListAttachments { input } => Ok(vec![os_of(input), os("--verbose"), os("--list-attachments")]),
+        Operation::ShowAttachment { input, key } => Ok(vec![os_of(input), flag("--show-attachment", key)]),
         _ => Err(AppError::Other("not a transform operation".into())),
     }
 }
@@ -55,7 +65,6 @@ fn encrypt(
     if !owner_pw.is_empty() {
         args.push(flag("--owner-password", owner_pw));
     } else {
-        // qpdf refuses empty owner password unless explicitly allowed.
         args.push(os("--allow-insecure"));
     }
     args.push(os("--bits=256"));
@@ -74,26 +83,68 @@ fn encrypt(
     }));
     args.push(flag("--annotate", if perms.annotate { "y" } else { "n" }));
     args.push(flag("--form", if perms.form { "y" } else { "n" }));
+    args.push(flag("--accessibility", if perms.accessibility { "y" } else { "n" }));
+    args.push(flag("--assemble", if perms.assemble { "y" } else { "n" }));
+    args.push(flag("--modify-other", if perms.modify_other { "y" } else { "n" }));
+    if perms.cleartext_metadata {
+        args.push(os("--cleartext-metadata"));
+    }
     args.push(os("--"));
     args.push(os_of(input));
     args.push(os_of(output));
     Ok(args)
 }
 
+fn copy_encryption(
+    input: &std::path::Path,
+    output: &std::path::Path,
+    source: &std::path::Path,
+    source_password: Option<&str>,
+) -> Vec<OsString> {
+    let mut args = vec![flag("--copy-encryption", source.display())];
+    if let Some(pw) = source_password.filter(|p| !p.is_empty()) {
+        args.push(flag("--encryption-file-password", pw));
+    }
+    args.push(os_of(input));
+    args.push(os_of(output));
+    args
+}
+
 fn decrypt(
     input: &std::path::Path,
     output: &std::path::Path,
+    remove_restrictions: bool,
     ctx: &BuildCtx,
 ) -> AppResult<Vec<OsString>> {
     let pw_file = ctx.password_file.as_ref().ok_or_else(|| {
         AppError::Other("decrypt needs a password file (engine internal)".into())
     })?;
-    Ok(vec![
-        flag("--password-file", pw_file.display()),
-        os("--decrypt"),
-        os_of(input),
-        os_of(output),
-    ])
+    let mut args = vec![flag("--password-file", pw_file.display()), os("--decrypt")];
+    if remove_restrictions {
+        args.push(os("--remove-restrictions"));
+    }
+    args.push(os_of(input));
+    args.push(os_of(output));
+    Ok(args)
+}
+
+fn add_attachment(
+    input: &std::path::Path,
+    attachment: &std::path::Path,
+    filename: Option<&str>,
+    description: Option<&str>,
+    output: &std::path::Path,
+) -> Vec<OsString> {
+    let mut args = vec![os_of(input), os("--add-attachment"), os_of(attachment)];
+    if let Some(name) = filename.filter(|s| !s.is_empty()) {
+        args.push(flag("--filename", name));
+    }
+    if let Some(desc) = description.filter(|s| !s.is_empty()) {
+        args.push(flag("--description", desc));
+    }
+    args.push(os("--"));
+    args.push(os_of(output));
+    args
 }
 
 fn optimize(
@@ -101,7 +152,11 @@ fn optimize(
     output: &std::path::Path,
     linearize: bool,
     object_streams: ObjectStreams,
-) -> AppResult<Vec<OsString>> {
+    recompress_flate: bool,
+    compression_level: Option<u8>,
+    optimize_images: bool,
+    jpeg_quality: Option<u8>,
+) -> Vec<OsString> {
     let mut args = vec![os_of(input)];
     if linearize {
         args.push(os("--linearize"));
@@ -112,8 +167,20 @@ fn optimize(
         ObjectStreams::Generate => "--object-streams=generate",
     }));
     args.push(os("--compress-streams=y"));
+    if recompress_flate {
+        args.push(os("--recompress-flate"));
+    }
+    if let Some(level) = compression_level {
+        args.push(flag("--compression-level", level));
+    }
+    if optimize_images {
+        args.push(os("--optimize-images"));
+        if let Some(q) = jpeg_quality {
+            args.push(flag("--jpeg-quality", q));
+        }
+    }
     args.push(os_of(output));
-    Ok(args)
+    args
 }
 
 #[cfg(test)]
@@ -126,6 +193,20 @@ mod tests {
         args.iter().map(|a| a.to_string_lossy().into_owned()).collect()
     }
 
+    fn perms() -> Permissions {
+        Permissions {
+            print: PrintLevel::Low,
+            extract: false,
+            modify: ModifyLevel::Form,
+            annotate: true,
+            form: true,
+            accessibility: true,
+            assemble: false,
+            modify_other: false,
+            cleartext_metadata: false,
+        }
+    }
+
     #[test]
     fn encrypt_args() {
         let op = Operation::Encrypt {
@@ -133,13 +214,7 @@ mod tests {
             output: PathBuf::from("out.pdf"),
             user_pw: "open".into(),
             owner_pw: "own".into(),
-            permissions: Permissions {
-                print: PrintLevel::Low,
-                extract: false,
-                modify: ModifyLevel::Form,
-                annotate: true,
-                form: true,
-            },
+            permissions: perms(),
         };
         let args = strs(&build(&op, &BuildCtx::default()).unwrap());
         assert!(args.contains(&"--encrypt".to_string()));
@@ -148,6 +223,7 @@ mod tests {
         assert!(args.contains(&"--print=low".to_string()));
         assert!(args.contains(&"--extract=n".to_string()));
         assert!(args.contains(&"--modify=form".to_string()));
+        assert!(args.contains(&"--assemble=n".to_string()));
     }
 
     #[test]
@@ -157,13 +233,7 @@ mod tests {
             output: PathBuf::from("out.pdf"),
             user_pw: String::new(),
             owner_pw: String::new(),
-            permissions: Permissions {
-                print: PrintLevel::Full,
-                extract: true,
-                modify: ModifyLevel::All,
-                annotate: true,
-                form: true,
-            },
+            permissions: perms(),
         };
         assert!(build(&op, &BuildCtx::default()).is_err());
     }
@@ -175,9 +245,11 @@ mod tests {
             input: PathBuf::from("in.pdf"),
             output: PathBuf::from("out.pdf"),
             password: "secret".into(),
+            remove_restrictions: true,
         };
         let args = strs(&build(&dec, &ctx).unwrap());
         assert_eq!(args[0], "--password-file=pw.txt");
+        assert!(args.contains(&"--remove-restrictions".to_string()));
         assert!(!args.iter().any(|a| a.contains("secret")), "password must not be in argv");
 
         let opt = Operation::Optimize {
@@ -185,9 +257,40 @@ mod tests {
             output: PathBuf::from("out.pdf"),
             linearize: true,
             object_streams: ObjectStreams::Generate,
+            recompress_flate: true,
+            compression_level: Some(9),
+            optimize_images: true,
+            jpeg_quality: Some(80),
         };
         let args = strs(&build(&opt, &BuildCtx::default()).unwrap());
         assert!(args.contains(&"--linearize".to_string()));
         assert!(args.contains(&"--object-streams=generate".to_string()));
+        assert!(args.contains(&"--recompress-flate".to_string()));
+        assert!(args.contains(&"--compression-level=9".to_string()));
+        assert!(args.contains(&"--optimize-images".to_string()));
+        assert!(args.contains(&"--jpeg-quality=80".to_string()));
+    }
+
+    #[test]
+    fn attachment_and_copy_encryption_args() {
+        let add = Operation::AddAttachment {
+            input: PathBuf::from("in.pdf"),
+            attachment: PathBuf::from("note.txt"),
+            filename: Some("note.txt".into()),
+            description: Some("A note".into()),
+            output: PathBuf::from("out.pdf"),
+        };
+        let args = strs(&build(&add, &BuildCtx::default()).unwrap());
+        assert_eq!(args, ["in.pdf", "--add-attachment", "note.txt", "--filename=note.txt", "--description=A note", "--", "out.pdf"]);
+
+        let copy = Operation::CopyEncryption {
+            input: PathBuf::from("in.pdf"),
+            output: PathBuf::from("out.pdf"),
+            source: PathBuf::from("src.pdf"),
+            source_password: Some("pw".into()),
+        };
+        let args = strs(&build(&copy, &BuildCtx::default()).unwrap());
+        assert!(args.contains(&"--copy-encryption=src.pdf".to_string()));
+        assert!(args.contains(&"--encryption-file-password=pw".to_string()));
     }
 }

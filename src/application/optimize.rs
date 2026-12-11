@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+﻿use std::path::{Path, PathBuf};
 
 use crate::application::PdfEngine;
 use crate::domain::error::AppResult;
@@ -12,14 +12,18 @@ pub struct OptimizeReport {
     pub output_size: Option<u64>,
 }
 
-/// Structural optimization (linearize / object streams / stream compression).
-/// This is *not* image recompression — QPDF does not do that here.
+/// Structural optimization (linearize / object streams / stream compression,
+/// optional flate recompression and size-guarded JPEG image optimization).
 pub fn optimize_pdf(
     engine: &dyn PdfEngine,
     input: &Path,
     output: &Path,
     linearize: bool,
     object_streams: ObjectStreams,
+    recompress_flate: bool,
+    compression_level: Option<u8>,
+    optimize_images: bool,
+    jpeg_quality: Option<u8>,
 ) -> AppResult<OptimizeReport> {
     let input_size = std::fs::metadata(input).ok().map(|m| m.len());
     let op = Operation::Optimize {
@@ -27,6 +31,10 @@ pub fn optimize_pdf(
         output: output.to_path_buf(),
         linearize,
         object_streams,
+        recompress_flate,
+        compression_level,
+        optimize_images,
+        jpeg_quality,
     };
     engine.run(&op)?;
     let output_size = std::fs::metadata(output).ok().map(|m| m.len());

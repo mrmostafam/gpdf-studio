@@ -7,7 +7,7 @@ use crate::infrastructure::config;
 use crate::infrastructure::qpdf::{QpdfEngine, StdRunner};
 use crate::presentation::state::Tool;
 use crate::presentation::theme::Theme;
-use crate::presentation::views::{DecryptView, EncryptView, InfoView, MergeView, OptimizeView, OrganizeView, RotateView, SettingsView, SplitView, ValidateView};
+use crate::presentation::views::{AttachmentsView, DecryptView, EncryptView, ExtractView, InfoView, MergeView, OptimizeView, OrganizeView, OverlayView, RotateView, SettingsView, SplitView, ValidateView};
 
 /// Root view: sidebar navigation + workspace.
 pub struct ShellView {
@@ -21,6 +21,9 @@ pub struct ShellView {
     encrypt_view: Entity<EncryptView>,
     decrypt_view: Entity<DecryptView>,
     optimize_view: Entity<OptimizeView>,
+    extract_view: Entity<ExtractView>,
+    attachments_view: Entity<AttachmentsView>,
+    overlay_view: Entity<OverlayView>,
     settings_view: Entity<SettingsView>,
 }
 
@@ -51,7 +54,10 @@ impl ShellView {
             organize_view: cx.new(|cx| OrganizeView::new(cx, handle.clone())),
             encrypt_view: cx.new(|cx| EncryptView::new(cx, handle.clone())),
             decrypt_view: cx.new(|cx| DecryptView::new(cx, handle.clone())),
-            optimize_view: cx.new(|_| OptimizeView::new(handle.clone())),
+            optimize_view: cx.new(|cx| OptimizeView::new(cx, handle.clone())),
+            extract_view: cx.new(|cx| ExtractView::new(cx, handle.clone())),
+            attachments_view: cx.new(|cx| AttachmentsView::new(cx, handle.clone())),
+            overlay_view: cx.new(|cx| OverlayView::new(cx, handle.clone())),
             settings_view: cx.new(|_| SettingsView::new(handle)),
         }
     }
@@ -134,6 +140,12 @@ impl ShellView {
             page = page.child(self.split_view.clone());
         } else if self.tool == Tool::Rotate {
             page = page.child(self.rotate_view.clone());
+        } else if self.tool == Tool::Extract {
+            page = page.child(self.extract_view.clone());
+        } else if self.tool == Tool::Attachments {
+            page = page.child(self.attachments_view.clone());
+        } else if self.tool == Tool::Overlay {
+            page = page.child(self.overlay_view.clone());
         } else if self.tool == Tool::Organize {
             page = page.child(self.organize_view.clone());
         } else if self.tool == Tool::Encrypt {

@@ -78,6 +78,7 @@ impl InfoView {
                     .child(Self::row("Pages", info.page_count.map(|n| n.to_string()).unwrap_or_else(|| "—".into())))
                     .child(Self::row("PDF version", info.pdf_version.clone().unwrap_or_else(|| "—".into())))
                     .child(Self::row("Encrypted", if info.encrypted { "Yes" } else { "No" }.into()))
+                    .when(info.capabilities.is_some(), |p| p.child(Self::row("Permissions", info.capabilities.clone().unwrap())))
                     .child(Self::row("Linearized", yn(info.linearized).into()))
                     .child(Self::row("File size", info.file_size.map(Self::format_size).unwrap_or_else(|| "—".into())));
                 if info.encrypted && info.page_count.is_none() {

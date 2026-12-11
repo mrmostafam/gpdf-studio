@@ -1,10 +1,13 @@
-/// Sidebar tools. Labels/descriptions are presentation strings (i18n later).
+﻿/// Sidebar tools. Labels/descriptions are presentation strings (i18n later).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     Home,
     Merge,
     Split,
+    Extract,
     Organize,
+    Attachments,
+    Overlay,
     Rotate,
     Encrypt,
     Decrypt,
@@ -15,11 +18,14 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 11] = [
+    pub const ALL: [Tool; 14] = [
         Self::Home,
         Self::Merge,
         Self::Split,
+        Self::Extract,
         Self::Organize,
+        Self::Attachments,
+        Self::Overlay,
         Self::Rotate,
         Self::Encrypt,
         Self::Decrypt,
@@ -34,7 +40,10 @@ impl Tool {
             Self::Home => "Home",
             Self::Merge => "Merge PDF",
             Self::Split => "Split PDF",
+            Self::Extract => "Extract Pages",
             Self::Organize => "Organize Pages",
+            Self::Attachments => "Attachments",
+            Self::Overlay => "Overlay / Underlay",
             Self::Rotate => "Rotate PDF",
             Self::Encrypt => "Encrypt PDF",
             Self::Decrypt => "Decrypt PDF",
@@ -50,7 +59,10 @@ impl Tool {
             Self::Home => "All your PDF tools in one place.",
             Self::Merge => "Combine multiple PDFs into one document.",
             Self::Split => "Split a PDF into individual pages or groups.",
+            Self::Extract => "Save selected pages as a new PDF.",
             Self::Organize => "Extract, reorder, or remove pages.",
+            Self::Attachments => "Embed files in a PDF, list, and extract them.",
+            Self::Overlay => "Stamp pages from one PDF onto another.",
             Self::Rotate => "Rotate pages by 90, 180, or 270 degrees.",
             Self::Encrypt => "Protect a PDF with AES-256 encryption.",
             Self::Decrypt => "Remove password protection from a PDF you can open.",

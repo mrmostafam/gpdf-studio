@@ -30,6 +30,7 @@ pub fn get_info_with_password(
                 encrypted: true,
                 linearized: None,
                 file_size,
+                capabilities: None,
             });
         }
         Err(e) => return Err(e),
@@ -45,5 +46,6 @@ pub fn get_info_with_password(
         encrypted: parse::encrypted(&json).unwrap_or(false),
         linearized: parse::linearized(&check_text),
         file_size,
+        capabilities: parse::capabilities(&json),
     })
 }

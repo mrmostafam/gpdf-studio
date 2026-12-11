@@ -55,8 +55,13 @@ impl QpdfEngine {
             Operation::Info { input, .. } | Operation::Validate { input, .. } => vec![input],
             Operation::Merge { inputs, .. } => inputs.iter().map(|p| p.as_path()).collect(),
             Operation::Split { input, .. } | Operation::Organize { input, .. }
+            | Operation::Extract { input, .. }
             | Operation::Rotate { input, .. } | Operation::Encrypt { input, .. }
-            | Operation::Decrypt { input, .. } | Operation::Optimize { input, .. } => vec![input],
+            | Operation::Decrypt { input, .. } | Operation::Optimize { input, .. }
+            | Operation::ListAttachments { input } | Operation::ShowAttachment { input, .. } => vec![input],
+            Operation::Overlay { input, overlay_file, .. } => vec![input, overlay_file],
+            Operation::AddAttachment { input, attachment, .. } => vec![input, attachment],
+            Operation::CopyEncryption { input, source, .. } => vec![input, source],
         };
         for input in inputs {
             if !input.is_file() {
@@ -65,8 +70,11 @@ impl QpdfEngine {
         }
         let output: Option<&Path> = match op {
             Operation::Merge { output, .. } | Operation::Organize { output, .. }
+            | Operation::Extract { output, .. }
             | Operation::Rotate { output, .. } | Operation::Encrypt { output, .. }
-            | Operation::Decrypt { output, .. } | Operation::Optimize { output, .. } => Some(output),
+            | Operation::CopyEncryption { output, .. }
+            | Operation::Decrypt { output, .. } | Operation::Optimize { output, .. }
+            | Operation::Overlay { output, .. } | Operation::AddAttachment { output, .. } => Some(output),
             Operation::Split { output_dir, .. } => {
                 if !output_dir.is_dir() {
                     return Err(AppError::Other(format!(
@@ -76,7 +84,7 @@ impl QpdfEngine {
                 }
                 None
             }
-            Operation::Info { .. } | Operation::Validate { .. } => None,
+            Operation::Info { .. } | Operation::Validate { .. } | Operation::ListAttachments { .. } | Operation::ShowAttachment { .. } => None,
         };
         if let Some(out) = output {
             if out.exists() {
@@ -186,6 +194,10 @@ mod tests {
                 modify: crate::domain::operation::ModifyLevel::All,
                 annotate: true,
                 form: true,
+                accessibility: true,
+                assemble: true,
+                modify_other: true,
+                cleartext_metadata: false,
             },
         };
         engine.run(&op).unwrap();
