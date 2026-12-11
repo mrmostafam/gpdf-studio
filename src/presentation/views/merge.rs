@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gpui::{div, prelude::*, px, rgb, Context, Entity, StatefulInteractiveElement, Render, Task, Window};
+use gpui::{div, prelude::*, px, rgb, Context, Entity, MouseButton, StatefulInteractiveElement, Render, Task, Window};
 
 use crate::application::{merge_pdfs, MergeReport, EngineHandle};
 use crate::domain::error::AppError;
@@ -157,6 +157,7 @@ impl Render for MergeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         let add_entity = cx.entity();
+        let dz_entity = entity.clone();
         let out_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
         let files = self.files.clone();
@@ -208,8 +209,24 @@ impl Render for MergeView {
                         .flex_col()
                         .items_center()
                         .gap_1()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(Theme::hover_bg())))
+                        .on_mouse_up(MouseButton::Left, {
+                            let dz_entity = dz_entity.clone();
+                            move |_, _, cx| {
+                                if let Some(picked) = rfd::FileDialog::new()
+                                    .add_filter("PDF", &["pdf"])
+                                    .pick_files()
+                                {
+                                    dz_entity.update(cx, |v, cx| {
+                                        v.add_files(picked);
+                                        cx.notify();
+                                    });
+                                }
+                            }
+                        })
                         .child(div().text_color(rgb(Theme::text())).child("Drop PDF files here"))
-                        .child(div().text_sm().text_color(rgb(Theme::text_muted())).child("or click Add PDFs above")),
+                        .child(div().text_sm().text_color(rgb(Theme::text_muted())).child("or click here to add PDFs")),
                 )
             })
             .children(rows)

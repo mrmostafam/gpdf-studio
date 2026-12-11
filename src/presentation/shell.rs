@@ -21,6 +21,8 @@ pub struct ShellView {
     tool: Tool,
     engine: EngineHandle,
     scroll_handle: ScrollHandle,
+    sidebar_scroll: ScrollHandle,
+    saved_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     info_view: Entity<InfoView>,
     validate_view: Entity<ValidateView>,
     merge_view: Entity<MergeView>,
@@ -58,6 +60,8 @@ impl ShellView {
             tool: Tool::Home,
             engine: handle.clone(),
             scroll_handle: ScrollHandle::new(),
+            sidebar_scroll: ScrollHandle::new(),
+            saved_bounds: None,
             info_view: cx.new(|cx| InfoView::new(cx, handle.clone())),
             validate_view: cx.new(|_| ValidateView::new(handle.clone())),
             merge_view: cx.new(|_| MergeView::new(handle.clone())),
@@ -226,7 +230,51 @@ impl ShellView {
         page
     }
 
-    fn titlebar(&self) -> impl IntoElement {
+    /// Shared OS-file-drop handler: routes dropped PDFs to the active tool.
+    fn drop_handler(
+        entity: Entity<Self>,
+    ) -> impl Fn(&ExternalPaths, &mut Window, &mut gpui::App) + 'static {
+        move |paths, _, cx| {
+            let pdfs = pdf_paths(paths);
+            if pdfs.is_empty() {
+                return;
+            }
+            entity.update(cx, |view, cx| {
+                let first = pdfs[0].clone();
+                match view.tool {
+                    Tool::Home => {
+                        view.navigate(Tool::Merge);
+                        view.merge_view.update(cx, |v, cx| {
+                            v.add_files(pdfs);
+                            cx.notify();
+                        });
+                    }
+                    Tool::Merge => {
+                        view.merge_view.update(cx, |v, cx| {
+                            v.add_files(pdfs);
+                            cx.notify();
+                        });
+                    }
+                    Tool::Info => view.info_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                    Tool::Validate => view.validate_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                    Tool::Split => view.split_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                    Tool::Rotate => view.rotate_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                    Tool::Extract => view.extract_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                    Tool::Organize => view.organize_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                    Tool::Attachments => view.attachments_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                    Tool::Overlay => view.overlay_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                    Tool::Encrypt => view.encrypt_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                    Tool::Decrypt => view.decrypt_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                    Tool::Optimize => view.optimize_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                    Tool::DeepInspect => view.inspect_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                    Tool::Settings => {}
+                }
+                cx.notify();
+            });
+        }
+    }
+
+    fn titlebar(&self, entity: Entity<Self>) -> impl IntoElement {
         let mut bar = div()
             .h(px(40.0))
             .flex()
@@ -265,7 +313,31 @@ impl ShellView {
                 div().id("win-max").px_3().py_1().rounded_md().cursor_pointer()
                     .text_color(rgb(Theme::text_muted()))
                     .hover(|s| s.bg(rgb(Theme::hover_bg())).text_color(rgb(Theme::text())))
-                    .on_mouse_up(MouseButton::Left, |_, window, _| window.zoom_window())
+                    .on_mouse_up(MouseButton::Left, {
+                        let entity = entity.clone();
+                        move |_, window, cx| {
+                            // GPUI's Windows zoom() only ever maximizes; restore
+                            // ourselves via resize with the pre-maximize bounds.
+                            let was_maximized = window.is_maximized();
+                            let saved = if was_maximized {
+                                None
+                            } else {
+                                Some(window.bounds())
+                            };
+                            entity.update(cx, |view, cx| {
+                                if was_maximized {
+                                    if let Some(b) = view.saved_bounds {
+                                        window.resize(b.size);
+                                    }
+                                    view.saved_bounds = None;
+                                } else {
+                                    view.saved_bounds = saved;
+                                    window.zoom_window();
+                                }
+                                cx.notify();
+                            });
+                        }
+                    })
                     .child("▢"),
             )
             .child(
@@ -363,6 +435,7 @@ impl Render for ShellView {
                     .flex()
                     .flex_col()
                     .gap_1()
+                    .on_drop::<ExternalPaths>(Self::drop_handler(entity.clone()))
                     .child(
                         div().flex().flex_row().items_center().gap_3().mb_5()
                             .when(compact, |b| b.justify_center())
@@ -381,8 +454,18 @@ impl Render for ShellView {
                                 )
                             }),
                     )
-                    .children(nav_items)
-                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("sidebar-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .track_scroll(&self.sidebar_scroll)
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .children(nav_items),
+                    )
                     .child(
                         div().flex().flex_row().items_center().gap_2()
                             .px_3().py_2().rounded_md()
@@ -426,50 +509,13 @@ impl Render for ShellView {
                         .h_full()
                         .track_scroll(&self.scroll_handle)
                         .overflow_y_scroll()
+                        .on_drop::<ExternalPaths>(Self::drop_handler(entity.clone()))
                         .child(div().p_8().child(self.workspace(cx, cols))),
                 )
                 .when(scrollbar.is_some(), |c| c.child(scrollbar.unwrap())),
         );
         row = row.child(main_col);
-        root.child(self.titlebar()).child(row)
-            .on_drop::<ExternalPaths>(move |paths, _, cx| {
-                let pdfs = pdf_paths(paths);
-                if pdfs.is_empty() {
-                    return;
-                }
-                let entity = drop_entity.clone();
-                entity.update(cx, |view, cx| {
-                    let first = pdfs[0].clone();
-                    match view.tool {
-                        Tool::Home => {
-                            view.navigate(Tool::Merge);
-                            view.merge_view.update(cx, |v, cx| {
-                                v.add_files(pdfs);
-                                cx.notify();
-                            });
-                        }
-                        Tool::Merge => {
-                            view.merge_view.update(cx, |v, cx| {
-                                v.add_files(pdfs);
-                                cx.notify();
-                            });
-                        }
-                        Tool::Info => view.info_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                        Tool::Validate => view.validate_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                        Tool::Split => view.split_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                        Tool::Rotate => view.rotate_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                        Tool::Extract => view.extract_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                        Tool::Organize => view.organize_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                        Tool::Attachments => view.attachments_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                        Tool::Overlay => view.overlay_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                        Tool::Encrypt => view.encrypt_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                        Tool::Decrypt => view.decrypt_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                        Tool::Optimize => view.optimize_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                        Tool::DeepInspect => view.inspect_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                        Tool::Settings => {}
-                    }
-                    cx.notify();
-                });
-            })
+        root.child(self.titlebar(entity.clone())).child(row)
+            .on_drop::<ExternalPaths>(Self::drop_handler(drop_entity))
     }
 }
