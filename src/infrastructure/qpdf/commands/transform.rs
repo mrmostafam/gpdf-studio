@@ -2,7 +2,7 @@
 
 use super::{flag, BuildCtx};
 use crate::domain::error::{AppError, AppResult};
-use crate::domain::operation::{ModifyLevel, ObjectStreams, Operation, PrintLevel};
+use crate::domain::operation::{InspectKind, ModifyLevel, ObjectStreams, Operation, PrintLevel};
 
 pub fn build(op: &Operation, ctx: &BuildCtx) -> AppResult<Vec<OsString>> {
     match op {
@@ -25,6 +25,11 @@ pub fn build(op: &Operation, ctx: &BuildCtx) -> AppResult<Vec<OsString>> {
         }
         Operation::ListAttachments { input } => Ok(vec![os_of(input), os("--verbose"), os("--list-attachments")]),
         Operation::ShowAttachment { input, key } => Ok(vec![os_of(input), flag("--show-attachment", key)]),
+        Operation::CopyAttachments { input, source, prefix, output } => {
+            Ok(copy_attachments(input, source, prefix.as_deref(), output))
+        }
+        Operation::Inspect { input, kind, .. } => Ok(with_pw(ctx, inspect_args(input, kind))),
+        Operation::Qdf { input, output, .. } => Ok(with_pw(ctx, vec![os("--qdf"), os_of(input), os_of(output)])),
         _ => Err(AppError::Other("not a transform operation".into())),
     }
 }
@@ -38,6 +43,41 @@ fn with_pw(ctx: &BuildCtx, mut args: Vec<OsString>) -> Vec<OsString> {
     } else {
         args
     }
+}
+
+fn copy_attachments(
+    input: &std::path::Path,
+    source: &std::path::Path,
+    prefix: Option<&str>,
+    output: &std::path::Path,
+) -> Vec<OsString> {
+    let mut args = vec![os_of(input), os("--copy-attachments-from"), os_of(source)];
+    if let Some(p) = prefix.filter(|s| !s.is_empty()) {
+        args.push(flag("--prefix", p));
+    }
+    args.push(os("--"));
+    args.push(os_of(output));
+    args
+}
+
+fn inspect_args(input: &std::path::Path, kind: &InspectKind) -> Vec<OsString> {
+    let mut args = vec![os_of(input)];
+    match kind {
+        InspectKind::Object(id) => args.push(flag("--show-object", id)),
+        InspectKind::RawStream(id) => {
+            args.push(flag("--show-object", id));
+            args.push(os("--raw-stream-data"));
+        }
+        InspectKind::FilteredStream(id) => {
+            args.push(flag("--show-object", id));
+            args.push(os("--filtered-stream-data"));
+        }
+        InspectKind::Pages => args.push(os("--show-pages")),
+        InspectKind::Xref => args.push(os("--show-xref")),
+        InspectKind::Linearization => args.push(os("--show-linearization")),
+        InspectKind::Encryption => args.push(os("--show-encryption")),
+    }
+    args
 }
 
 fn os(s: &str) -> OsString {
@@ -269,6 +309,34 @@ mod tests {
         assert!(args.contains(&"--compression-level=9".to_string()));
         assert!(args.contains(&"--optimize-images".to_string()));
         assert!(args.contains(&"--jpeg-quality=80".to_string()));
+    }
+
+    #[test]
+    fn inspect_and_copy_attachments_args() {
+        let copy = Operation::CopyAttachments {
+            input: PathBuf::from("in.pdf"),
+            source: PathBuf::from("src.pdf"),
+            prefix: Some("x-".into()),
+            output: PathBuf::from("out.pdf"),
+        };
+        let args = strs(&build(&copy, &BuildCtx::default()).unwrap());
+        assert_eq!(args, ["in.pdf", "--copy-attachments-from", "src.pdf", "--prefix=x-", "--", "out.pdf"]);
+
+        let insp = Operation::Inspect {
+            input: PathBuf::from("in.pdf"),
+            password: None,
+            kind: InspectKind::RawStream("4,0".into()),
+        };
+        let args = strs(&build(&insp, &BuildCtx::default()).unwrap());
+        assert_eq!(args, ["in.pdf", "--show-object=4,0", "--raw-stream-data"]);
+
+        let qdf = Operation::Qdf {
+            input: PathBuf::from("in.pdf"),
+            password: None,
+            output: PathBuf::from("out.pdf"),
+        };
+        let args = strs(&build(&qdf, &BuildCtx::default()).unwrap());
+        assert_eq!(args[0], "--qdf");
     }
 
     #[test]

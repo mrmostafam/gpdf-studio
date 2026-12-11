@@ -20,7 +20,10 @@ pub fn build(op: &Operation, ctx: &BuildCtx) -> AppResult<Vec<OsString>> {
         Operation::Info { .. } | Operation::Validate { .. } | Operation::Encrypt { .. }
         | Operation::Decrypt { .. } | Operation::Optimize { .. }
         | Operation::AddAttachment { .. } | Operation::ListAttachments { .. }
-        | Operation::ShowAttachment { .. } | Operation::CopyEncryption { .. } => transform::build(op, ctx),
+        | Operation::ShowAttachment { .. } | Operation::CopyEncryption { .. }
+        | Operation::CopyAttachments { .. } | Operation::Inspect { .. } | Operation::Qdf { .. } => {
+            transform::build(op, ctx)
+        }
         Operation::Merge { .. } | Operation::Split { .. } | Operation::Organize { .. } | Operation::Extract { .. } | Operation::Overlay { .. }
         | Operation::Rotate { .. } => pages::build(op),
     }

@@ -20,12 +20,12 @@ Legend: ✅ in app · 🟡 partial · 🔴 missing · ⛔ excluded on purpose
 | Recompress flate + level | `--recompress-flate --compression-level` | ✅ Optimize |
 | Image optimization (size-guarded JPEG) | `--optimize-images --jpeg-quality` | ✅ Optimize |
 | Attachments add/list/extract | `--add-attachment --list-attachments --show-attachment` | ✅ Attachments tool |
-| Copy attachments from another file | `--copy-attachments-from` | 🔴 planned |
+| Copy attachments from another file | `--copy-attachments-from` | ✅ Attachments tool |
 | Overlay / underlay | `--overlay/--underlay --file --from --to --repeat` | ✅ Overlay tool |
 | Info (pages/version/encryption/linearized) | `--json --check` | ✅ + permissions summary |
 | Validate | `--check` (+`--check-linearization` via check text) | ✅ |
-| Deep inspection | `--show-object/--show-pages/--show-xref/--raw-stream-data` | 🔴 planned (advanced) |
-| QDF mode (inspect structure as text) | `--qdf` | 🔴 planned (advanced) |
+| Deep inspection | `--show-object/--show-pages/--show-xref/--raw-stream-data` | ✅ Deep Inspect tool |
+| QDF mode (inspect structure as text) | `--qdf` | ✅ Deep Inspect (export + preview) |
 | JSON metadata edit | `--json-input --update-from-json` | 🔴 planned |
 | Page labels editing | `--set-page-labels` / JSON | 🔴 planned |
 | Replace input in place | `--replace-input` | ⛔ refused (safety: outputs always separate) |

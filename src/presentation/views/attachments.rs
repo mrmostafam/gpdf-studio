@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use gpui::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
 
-use crate::application::{add_attachment, extract_attachment, list_attachments, AttachmentEntry, EngineHandle, PdfEngine};
+use crate::application::{
+    add_attachment, copy_attachments, extract_attachment, list_attachments, AttachmentEntry,
+    EngineHandle, PdfEngine,
+};
 use crate::domain::error::AppError;
 use crate::presentation::components::button::button;
 use crate::presentation::components::file_row::file_row;
@@ -25,6 +28,8 @@ pub struct AttachmentsView {
     output: Option<PathBuf>,
     filename_input: Entity<TextInput>,
     desc_input: Entity<TextInput>,
+    copy_source: Option<PathBuf>,
+    prefix_input: Entity<TextInput>,
     entries: Vec<AttachmentEntry>,
     status: Status,
     task: Option<Task<()>>,
@@ -39,6 +44,8 @@ impl AttachmentsView {
             output: None,
             filename_input: cx.new(|cx| TextInput::new(cx, "Displayed name (blank = file name)", false)),
             desc_input: cx.new(|cx| TextInput::new(cx, "Description (optional)", false)),
+            copy_source: None,
+            prefix_input: cx.new(|cx| TextInput::new(cx, "Key prefix (optional)", false)),
             entries: Vec::new(),
             status: Status::Idle,
             task: None,
@@ -135,6 +142,13 @@ impl Render for AttachmentsView {
         let output = self.output.clone();
         let filename_input = self.filename_input.clone();
         let desc_input = self.desc_input.clone();
+        let copy_source = self.copy_source.clone();
+        let prefix_input = self.prefix_input.clone();
+        let copy_src_entity = cx.entity();
+        let picked_copy = picked.clone();
+        let engine_copy = engine.clone();
+        let entity_copy = entity.clone();
+        let output_copy = output.clone();
         let running = matches!(self.status, Status::Running);
 
         let entry_rows: Vec<_> = self
@@ -300,6 +314,77 @@ impl Render for AttachmentsView {
                             });
                         },
                     )),
+            )
+            .child(Self::label("Copy attachments from another PDF"))
+            .child(file_row(
+                "Source PDF",
+                self.copy_source.as_ref(),
+                "No source chosen",
+                move |_, _, cx| {
+                    if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                        copy_src_entity.update(cx, |v, cx| {
+                            v.copy_source = Some(p);
+                            cx.notify();
+                        });
+                    }
+                },
+            ))
+            .child(Self::label("Key prefix (optional)"))
+            .child(div().max_w(px(320.0)).child(prefix_input.clone()))
+            .child(
+                div().flex().flex_row().gap_3().items_center().child(button(
+                    "attach-copy",
+                    "Copy Attachments to Output",
+                    false,
+                    move |_, _, cx| {
+                        let prefix = prefix_input.read(cx).content().trim().to_string();
+                        let mut fail = |msg: String| {
+                            entity_copy.update(cx, |v, cx| {
+                                v.status = Status::Failed { message: msg, details: None };
+                                cx.notify();
+                            });
+                        };
+                        let Some(pdf) = picked_copy.clone() else {
+                            fail("Choose the destination PDF first.".into());
+                            return;
+                        };
+                        let Some(source) = copy_source.clone() else {
+                            fail("Choose a source PDF first.".into());
+                            return;
+                        };
+                        let Some(output) = output_copy.clone() else {
+                            fail("Choose an output PDF first.".into());
+                            return;
+                        };
+                        let Some(engine) = engine_copy.clone() else {
+                            fail(AppError::QpdfNotFound.user_message());
+                            return;
+                        };
+                        let prefix = if prefix.is_empty() { None } else { Some(prefix) };
+                        let work = cx.background_executor().spawn(async move {
+                            copy_attachments(engine.as_ref(), &pdf, &source, prefix, &output)
+                                .map(|r| r.output)
+                        });
+                        let e2 = entity_copy.clone();
+                        entity_copy.update(cx, |v, cx| {
+                            v.status = Status::Running;
+                            v.task = Some(cx.spawn(async move |_, cx| {
+                                let result = work.await;
+                                cx.update(|cx| {
+                                    e2.update(cx, |v, cx| {
+                                        v.status = match result {
+                                            Ok(out) => Status::Done(format!("Attachments copied → {}", out.display())),
+                                            Err(e) => Status::Failed { message: e.user_message(), details: e.details().map(str::to_owned) },
+                                        };
+                                        v.task = None;
+                                        cx.notify();
+                                    });
+                                });
+                            }));
+                            cx.notify();
+                        });
+                    },
+                )),
             )
             .child(self.status_panel());
 

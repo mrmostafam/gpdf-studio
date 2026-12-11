@@ -18,8 +18,23 @@ pub enum Operation {
     ShowAttachment { input: PathBuf, key: String },
     Encrypt { input: PathBuf, output: PathBuf, user_pw: String, owner_pw: String, permissions: Permissions },
     CopyEncryption { input: PathBuf, output: PathBuf, source: PathBuf, source_password: Option<String> },
+    CopyAttachments { input: PathBuf, source: PathBuf, prefix: Option<String>, output: PathBuf },
+    Inspect { input: PathBuf, password: Option<String>, kind: InspectKind },
+    Qdf { input: PathBuf, password: Option<String>, output: PathBuf },
     Decrypt { input: PathBuf, output: PathBuf, password: String, remove_restrictions: bool },
     Optimize { input: PathBuf, output: PathBuf, linearize: bool, object_streams: ObjectStreams, recompress_flate: bool, compression_level: Option<u8>, optimize_images: bool, jpeg_quality: Option<u8> },
+}
+
+/// Deep-inspection queries (`--show-*`); object id for Object/RawStream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InspectKind {
+    Object(String),
+    RawStream(String),
+    FilteredStream(String),
+    Pages,
+    Xref,
+    Linearization,
+    Encryption,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,9 +66,10 @@ impl Operation {
             Self::Encrypt { user_pw, .. } if !user_pw.is_empty() => Some(user_pw),
             Self::Decrypt { password, .. } => Some(password),
             Self::CopyEncryption { source_password: Some(pw), .. } => Some(pw.as_str()),
-            Self::Info { password: Some(pw), .. } | Self::Validate { password: Some(pw), .. } => {
-                Some(pw.as_str())
-            }
+            Self::Info { password: Some(pw), .. }
+            | Self::Validate { password: Some(pw), .. }
+            | Self::Inspect { password: Some(pw), .. }
+            | Self::Qdf { password: Some(pw), .. } => Some(pw.as_str()),
             _ => None,
         }
     }

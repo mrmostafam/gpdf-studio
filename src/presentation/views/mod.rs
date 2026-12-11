@@ -1,5 +1,6 @@
 pub mod attachments;
 pub mod decrypt;
+pub mod inspect;
 pub mod encrypt;
 pub mod extract;
 pub mod info;
@@ -18,6 +19,7 @@ pub use extract::ExtractView;
 pub use overlay::OverlayView;
 pub use encrypt::EncryptView;
 pub use info::InfoView;
+pub use inspect::InspectView;
 pub use merge::MergeView;
 pub use optimize::OptimizeView;
 pub use organize::OrganizeView;

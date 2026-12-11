@@ -46,6 +46,7 @@ pub fn tool_title(tool: Tool) -> &'static str {
         Tool::Optimize => "تحسين PDF",
         Tool::Info => "معلومات PDF",
         Tool::Validate => "التحقق من PDF",
+        Tool::DeepInspect => "فحص معمق",
         Tool::Settings => "الإعدادات",
     }
 }
@@ -68,6 +69,7 @@ pub fn tool_description(tool: Tool) -> &'static str {
         Tool::Optimize => "تحسين الحجم والسرعة بشكل هيكلي.",
         Tool::Info => "فحص الصفحات والإصدار وحالة التشفير.",
         Tool::Validate => "التحقق من سلامة بنية PDF.",
+        Tool::DeepInspect => "فحص الأجسام والجداول والتدفقات وتصدير QDF.",
         Tool::Settings => "موقع QPDF وتفضيلات التطبيق.",
     }
 }

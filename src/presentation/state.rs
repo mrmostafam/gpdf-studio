@@ -14,11 +14,12 @@ pub enum Tool {
     Optimize,
     Info,
     Validate,
+    DeepInspect,
     Settings,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 14] = [
+    pub const ALL: [Tool; 15] = [
         Self::Home,
         Self::Merge,
         Self::Split,
@@ -32,6 +33,7 @@ impl Tool {
         Self::Optimize,
         Self::Info,
         Self::Validate,
+        Self::DeepInspect,
         Self::Settings,
     ];
 
@@ -50,6 +52,7 @@ impl Tool {
             Self::Optimize => "Optimize PDF",
             Self::Info => "PDF Information",
             Self::Validate => "Validate PDF",
+            Self::DeepInspect => "Deep Inspect",
             Self::Settings => "Settings",
         }
     }
@@ -69,6 +72,7 @@ impl Tool {
             Self::Optimize => "Linearize and restructure for smaller, faster PDFs.",
             Self::Info => "Inspect pages, version, and encryption status.",
             Self::Validate => "Check a PDF for structural problems.",
+            Self::DeepInspect => "Inspect objects, xref, streams, and export QDF.",
             Self::Settings => "QPDF location and application preferences.",
         }
     }

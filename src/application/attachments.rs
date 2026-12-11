@@ -40,6 +40,24 @@ pub fn list_attachments(engine: &dyn PdfEngine, pdf: &Path) -> AppResult<Vec<Att
     Ok(parse::attachments(&out.stdout))
 }
 
+/// Copy all embedded files from `source` into a copy of `pdf` at `output`.
+pub fn copy_attachments(
+    engine: &dyn PdfEngine,
+    pdf: &Path,
+    source: &Path,
+    prefix: Option<String>,
+    output: &Path,
+) -> AppResult<AttachmentReport> {
+    let op = Operation::CopyAttachments {
+        input: pdf.to_path_buf(),
+        source: source.to_path_buf(),
+        prefix,
+        output: output.to_path_buf(),
+    };
+    engine.run(&op)?;
+    Ok(AttachmentReport { output: output.to_path_buf() })
+}
+
 /// Write one embedded file's bytes to `dest` (`--show-attachment` to stdout).
 pub fn extract_attachment(
     engine: &dyn PdfEngine,

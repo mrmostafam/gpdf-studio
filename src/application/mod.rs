@@ -5,6 +5,7 @@ pub mod encrypt;
 pub mod extract;
 pub mod engine;
 pub mod info;
+pub mod inspect;
 pub mod merge;
 pub mod optimize;
 pub mod overlay;
@@ -13,7 +14,11 @@ pub mod rotate;
 pub mod split;
 pub mod validate;
 
-pub use attachments::{add_attachment, extract_attachment, list_attachments, AttachmentEntry, AttachmentReport};
+pub use attachments::{
+    add_attachment, copy_attachments, extract_attachment, list_attachments, AttachmentEntry,
+    AttachmentReport,
+};
+pub use inspect::{qdf_export, run_inspect, QdfReport};
 pub use copy_encryption::{copy_encryption, CopyEncryptionReport};
 pub use decrypt::{decrypt_pdf, DecryptReport};
 pub use extract::{extract_pages, ExtractReport};

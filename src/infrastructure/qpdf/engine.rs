@@ -58,10 +58,12 @@ impl QpdfEngine {
             | Operation::Extract { input, .. }
             | Operation::Rotate { input, .. } | Operation::Encrypt { input, .. }
             | Operation::Decrypt { input, .. } | Operation::Optimize { input, .. }
-            | Operation::ListAttachments { input } | Operation::ShowAttachment { input, .. } => vec![input],
+            | Operation::ListAttachments { input } | Operation::ShowAttachment { input, .. }
+            | Operation::Inspect { input, .. } | Operation::Qdf { input, .. } => vec![input],
             Operation::Overlay { input, overlay_file, .. } => vec![input, overlay_file],
             Operation::AddAttachment { input, attachment, .. } => vec![input, attachment],
             Operation::CopyEncryption { input, source, .. } => vec![input, source],
+            Operation::CopyAttachments { input, source, .. } => vec![input, source],
         };
         for input in inputs {
             if !input.is_file() {
@@ -74,7 +76,8 @@ impl QpdfEngine {
             | Operation::Rotate { output, .. } | Operation::Encrypt { output, .. }
             | Operation::CopyEncryption { output, .. }
             | Operation::Decrypt { output, .. } | Operation::Optimize { output, .. }
-            | Operation::Overlay { output, .. } | Operation::AddAttachment { output, .. } => Some(output),
+            | Operation::Overlay { output, .. } | Operation::AddAttachment { output, .. }
+            | Operation::CopyAttachments { output, .. } | Operation::Qdf { output, .. } => Some(output),
             Operation::Split { output_dir, .. } => {
                 if !output_dir.is_dir() {
                     return Err(AppError::Other(format!(
@@ -84,7 +87,7 @@ impl QpdfEngine {
                 }
                 None
             }
-            Operation::Info { .. } | Operation::Validate { .. } | Operation::ListAttachments { .. } | Operation::ShowAttachment { .. } => None,
+            Operation::Info { .. } | Operation::Validate { .. } | Operation::ListAttachments { .. } | Operation::ShowAttachment { .. } | Operation::Inspect { .. } => None,
         };
         if let Some(out) = output {
             if out.exists() {
@@ -121,6 +124,8 @@ impl PdfEngine for QpdfEngine {
             Operation::Decrypt { password, .. } => Some(password.as_str()),
             Operation::Info { password: Some(pw), .. } => Some(pw.as_str()),
             Operation::Validate { password: Some(pw), .. } => Some(pw.as_str()),
+            Operation::Inspect { password: Some(pw), .. } => Some(pw.as_str()),
+            Operation::Qdf { password: Some(pw), .. } => Some(pw.as_str()),
             _ => None,
         };
         if let Some(password) = pw {
