@@ -2,9 +2,11 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::{
-    div, prelude::*, px, rgb, AnimationExt, Context, Entity, ExternalPaths, InteractiveElement,
-    MouseButton, Point, Render, ScrollHandle, Window, WindowControlArea,
+    div, prelude::*, px, rgb, rgba, AnimationExt, Context, Entity, ExternalPaths, FontWeight,
+    InteractiveElement, MouseButton, Point, Render, ScrollHandle, Window,
 };
 
 use crate::application::{engine_handle, EngineHandle, PdfEngine};
@@ -12,12 +14,11 @@ use crate::infrastructure::config;
 use crate::infrastructure::qpdf::{QpdfEngine, StdRunner};
 use crate::presentation::components::drop::pdf_paths;
 use crate::presentation::components::text_input::TextInput;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
-
-/// Lucide icon per tool (gpui-kit-assets catalog).
+use crate::presentation::components::ui::rtl_row;
+use crate::presentation::i18n;
+use crate::presentation::sidebar::tool_icon;
 use crate::presentation::state::Tool;
-use crate::presentation::theme::Theme;
+use crate::presentation::theme::{AccentPreset, Theme};
 use crate::presentation::views::{
     AttachmentsView, DecryptView, EncryptView, ExtractView, InfoView, InspectView, MergeView,
     OptimizeView, OrganizeView, OverlayView, RotateView, SettingsView, SplitView, ValidateView,
@@ -44,7 +45,11 @@ static TOASTS: Mutex<VecDeque<Toast>> = Mutex::new(VecDeque::new());
 /// Queue a toast (called by views on operation completion).
 pub fn toast(message: impl Into<String>, success: bool) {
     let mut q = TOASTS.lock().unwrap();
-    q.push_back(Toast { message: message.into(), success, at: Instant::now() });
+    q.push_back(Toast {
+        message: message.into(),
+        success,
+        at: Instant::now(),
+    });
     while q.len() > 3 {
         q.pop_front();
     }
@@ -53,7 +58,10 @@ pub fn toast(message: impl Into<String>, success: bool) {
 fn drain_toasts() -> Vec<(String, bool)> {
     let mut q = TOASTS.lock().unwrap();
     let now = Instant::now();
-    while q.front().is_some_and(|t| now.duration_since(t.at) > Duration::from_secs(5)) {
+    while q
+        .front()
+        .is_some_and(|t| now.duration_since(t.at) > Duration::from_secs(5))
+    {
         q.pop_front();
     }
     q.iter().map(|t| (t.message.clone(), t.success)).collect()
@@ -66,6 +74,7 @@ pub struct ShellView {
     focus_handle: gpui_kit::FocusHandle,
     scroll_handle: ScrollHandle,
     sidebar_scroll: ScrollHandle,
+    sidebar_collapsed: bool,
     show_palette: bool,
     palette_input: Entity<TextInput>,
     pub(crate) saved_bounds: Option<gpui_kit::Bounds<gpui_kit::Pixels>>,
@@ -87,29 +96,33 @@ pub struct ShellView {
 
 impl ShellView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        // Composition root: persisted QPDF path (if any) → shared engine handle.
         let settings = config::load();
-        crate::presentation::i18n::set_lang(if settings.lang.as_deref() == Some("ar") {
-            crate::presentation::i18n::Lang::Ar
+        i18n::set_lang(if settings.lang.as_deref() == Some("ar") {
+            i18n::Lang::Ar
         } else {
-            crate::presentation::i18n::Lang::En
+            i18n::Lang::En
         });
         Theme::set_dark(settings.theme.as_deref() != Some("light"));
         #[cfg(windows)]
         if let Some(c) = Theme::detect_system_accent() {
             Theme::set_system_accent(Some(c));
         }
-        Theme::set_follow_system_accent(settings.accent_system.unwrap_or(false));
-        let engine: Option<Arc<dyn PdfEngine>> = QpdfEngine::new(
-            settings.qpdf_path.as_deref(),
-            Arc::new(StdRunner),
-        )
-        .ok()
-        .map(|e| Arc::new(e) as _);
+        if let Some(preset) = settings.accent_preset.as_deref() {
+            Theme::set_accent_preset(AccentPreset::from_key(preset));
+        } else {
+            Theme::set_follow_system_accent(settings.accent_system.unwrap_or(false));
+        }
+
+        let engine: Option<Arc<dyn PdfEngine>> =
+            QpdfEngine::new(settings.qpdf_path.as_deref(), Arc::new(StdRunner))
+                .ok()
+                .map(|e| Arc::new(e) as _);
         let handle = engine_handle(engine);
-        let palette_input = cx.new(|cx| TextInput::new_localized(cx, "Search tools…", "ابحث في الأدوات…", false));
+        let palette_input = cx.new(|cx| {
+            TextInput::new_localized(cx, "Search tools…", "ابحث في الأدوات…", false)
+        });
         cx.observe(&palette_input, |_, _, cx| cx.notify()).detach();
-        // Watch the toast queue and re-render the shell when it changes.
+
         let weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let mut seen = String::new();
@@ -131,12 +144,14 @@ impl ShellView {
             }
         })
         .detach();
+
         Self {
             tool: Tool::Home,
             focus_handle: cx.focus_handle(),
             engine: handle.clone(),
             scroll_handle: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
+            sidebar_collapsed: false,
             show_palette: false,
             palette_input,
             saved_bounds: None,
@@ -162,6 +177,10 @@ impl ShellView {
         self.scroll_handle.set_offset(Point::default());
     }
 
+    pub(crate) fn toggle_sidebar(&mut self) {
+        self.sidebar_collapsed = !self.sidebar_collapsed;
+    }
+
     fn cycle(&mut self, dir: i32, cx: &mut Context<Self>) {
         let idx = Tool::ALL.iter().position(|t| *t == self.tool).unwrap_or(0) as i32;
         let next = (idx + dir).rem_euclid(Tool::ALL.len() as i32) as usize;
@@ -182,26 +201,57 @@ impl ShellView {
     fn on_prev(&mut self, _: &PrevTool, _: &mut Window, cx: &mut Context<Self>) {
         self.cycle(-1, cx);
     }
-    fn on_tool1(&mut self, _: &Tool1, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(0, cx); }
-    fn on_tool2(&mut self, _: &Tool2, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(1, cx); }
-    fn on_tool3(&mut self, _: &Tool3, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(2, cx); }
-    fn on_tool4(&mut self, _: &Tool4, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(3, cx); }
-    fn on_tool5(&mut self, _: &Tool5, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(4, cx); }
-    fn on_tool6(&mut self, _: &Tool6, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(5, cx); }
-    fn on_tool7(&mut self, _: &Tool7, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(6, cx); }
-    fn on_tool8(&mut self, _: &Tool8, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(7, cx); }
-    fn on_tool9(&mut self, _: &Tool9, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(8, cx); }
+    fn on_tool1(&mut self, _: &Tool1, _: &mut Window, cx: &mut Context<Self>) {
+        self.goto_index(0, cx);
+    }
+    fn on_tool2(&mut self, _: &Tool2, _: &mut Window, cx: &mut Context<Self>) {
+        self.goto_index(1, cx);
+    }
+    fn on_tool3(&mut self, _: &Tool3, _: &mut Window, cx: &mut Context<Self>) {
+        self.goto_index(2, cx);
+    }
+    fn on_tool4(&mut self, _: &Tool4, _: &mut Window, cx: &mut Context<Self>) {
+        self.goto_index(3, cx);
+    }
+    fn on_tool5(&mut self, _: &Tool5, _: &mut Window, cx: &mut Context<Self>) {
+        self.goto_index(4, cx);
+    }
+    fn on_tool6(&mut self, _: &Tool6, _: &mut Window, cx: &mut Context<Self>) {
+        self.goto_index(5, cx);
+    }
+    fn on_tool7(&mut self, _: &Tool7, _: &mut Window, cx: &mut Context<Self>) {
+        self.goto_index(6, cx);
+    }
+    fn on_tool8(&mut self, _: &Tool8, _: &mut Window, cx: &mut Context<Self>) {
+        self.goto_index(7, cx);
+    }
+    fn on_tool9(&mut self, _: &Tool9, _: &mut Window, cx: &mut Context<Self>) {
+        self.goto_index(8, cx);
+    }
 
     fn filtered_tools(&self, cx: &gpui_kit::App) -> Vec<Tool> {
         let q = self.palette_input.read(cx).content().trim().to_lowercase();
+        if q.is_empty() {
+            return Tool::ALL.to_vec();
+        }
         Tool::ALL
             .iter()
             .copied()
-            .filter(|t| q.is_empty() || t.title().to_lowercase().contains(&q))
+            .filter(|t| {
+                t.title().to_lowercase().contains(&q)
+                    || t.description().to_lowercase().contains(&q)
+                    || i18n::tool_title(*t).to_lowercase().contains(&q)
+                    || i18n::tool_description(*t).to_lowercase().contains(&q)
+            })
             .collect()
     }
 
-    pub(crate) fn on_toggle_palette(&mut self, _: &TogglePalette, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_toggle_palette(
+        &mut self,
+        _: &TogglePalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.show_palette = !self.show_palette;
         if self.show_palette {
             let handle = self.palette_input.read(cx).handle().clone();
@@ -230,21 +280,23 @@ impl ShellView {
 
     fn palette_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
+        let is_ar = i18n::is_ar();
         let tools = self.filtered_tools(cx);
         let rows: Vec<_> = tools
             .iter()
             .map(|t| {
                 let e = entity.clone();
                 let tool = *t;
-                div()
+                let accent = tool.category_accent();
+                let mut item = div()
                     .id(format!("palette-{}", t.title()))
                     .px_3()
                     .py_2()
                     .rounded_md()
                     .cursor_pointer()
                     .flex()
-                    .flex_row()
                     .items_center()
+                    .gap_2p5()
                     .hover(|s| s.bg(rgb(Theme::hover_bg())))
                     .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                         e.update(cx, |v, cx| {
@@ -252,16 +304,66 @@ impl ShellView {
                             v.show_palette = false;
                             cx.notify();
                         });
-                    })
-                    .child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tool_title(tool)))
-                    .child(div().flex_1())
-                    .child(div().text_xs().text_color(rgb(Theme::text_muted())).child(tool.section()))
+                    });
+                item = if is_ar {
+                    item.flex_row_reverse()
+                } else {
+                    item.flex_row()
+                };
+                item.child(
+                    div()
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .rounded_md()
+                        .bg(rgba(Theme::with_alpha(accent, 0x24)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_none()
+                        .child(tool_icon(tool).size(px(14.0)).text_color(rgb(accent))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .when(is_ar, |d| d.items_end())
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(Theme::text()))
+                                .child(i18n::tool_title(tool)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(Theme::text_dim()))
+                                .child(i18n::tool_description(tool)),
+                        ),
+                )
+                .when_some(tool.shortcut(), |d, sc| {
+                    d.child(
+                        div()
+                            .px_1p5()
+                            .py(px(1.0))
+                            .rounded_sm()
+                            .bg(rgb(Theme::control_bg()))
+                            .border_1()
+                            .border_color(rgb(Theme::border()))
+                            .text_xs()
+                            .text_color(rgb(Theme::text_muted()))
+                            .child(sc),
+                    )
+                })
             })
             .collect();
+
         div()
             .absolute()
             .inset_0()
-            .bg(gpui_kit::rgba(0x00000059))
+            .bg(rgba(0x00000073))
             .on_mouse_up(MouseButton::Left, {
                 let e = entity.clone();
                 move |_, _, cx| {
@@ -274,7 +376,7 @@ impl ShellView {
             .child(
                 div()
                     .absolute()
-                    .top(px(72.0))
+                    .top(px(64.0))
                     .left(px(0.0))
                     .right(px(0.0))
                     .flex()
@@ -282,36 +384,119 @@ impl ShellView {
                     .justify_center()
                     .child(
                         div()
-                            .w(px(520.0))
+                            .w(px(560.0))
+                            .max_h(px(460.0))
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .p_2()
-                            .rounded_lg()
+                            .p_2p5()
+                            .rounded_xl()
                             .bg(rgb(Theme::panel_bg()))
                             .border_1()
-                            .border_color(rgb(Theme::border()))
+                            .border_color(rgb(Theme::border_strong()))
                             .shadow_lg()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(self.palette_input.clone())
-                            .children(rows),
+                            .child(
+                                div()
+                                    .id("palette-list")
+                                    .mt_1()
+                                    .max_h(px(360.0))
+                                    .overflow_y_scroll()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_0p5()
+                                    .when(rows.is_empty(), |d| {
+                                        d.child(
+                                            div()
+                                                .py_6()
+                                                .text_center()
+                                                .text_sm()
+                                                .text_color(rgb(Theme::text_muted()))
+                                                .child(i18n::tr(
+                                                    "No matching tools found",
+                                                    "لم يتم العثور على أدوات مطابقة",
+                                                )),
+                                        )
+                                    })
+                                    .children(rows),
+                            ),
                     ),
             )
     }
 
     fn workspace(&self, cx: &mut Context<Self>, cols: usize) -> impl IntoElement {
+        let is_ar = i18n::is_ar();
+        let accent = self.tool.category_accent();
+
+        let mut header = rtl_row().items_center().gap_3();
+        header = header
+            .child(
+                div()
+                    .w(px(40.0))
+                    .h(px(40.0))
+                    .rounded_lg()
+                    .bg(rgba(Theme::with_alpha(accent, 0x26)))
+                    .border_1()
+                    .border_color(rgba(Theme::with_alpha(accent, 0x44)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_none()
+                    .child(tool_icon(self.tool).size(px(20.0)).text_color(rgb(accent))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .when(is_ar, |d| d.items_end())
+                    .child(
+                        div()
+                            .text_2xl()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(Theme::text()))
+                            .child(i18n::tool_title(self.tool)),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(Theme::text_muted()))
+                            .child(i18n::tool_description(self.tool)),
+                    ),
+            )
+            .when_some(self.tool.shortcut(), |d, sc| {
+                d.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(rgb(Theme::control_bg()))
+                        .border_1()
+                        .border_color(rgb(Theme::border()))
+                        .text_xs()
+                        .text_color(rgb(Theme::text_muted()))
+                        .child(sc),
+                )
+            });
+
         let mut page = div()
             .relative()
             .flex()
             .flex_col()
             .gap_4()
-            .when(crate::presentation::i18n::is_ar(), |d| d.text_right())
-            .child(div().text_2xl().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tool_title(self.tool)))
-            .child(div().text_color(rgb(Theme::text_muted())).child(crate::presentation::i18n::tool_description(self.tool)))
+            .when(is_ar, |d| d.text_right())
+            .child(header)
             .child(div().h(px(1.0)).w_full().bg(rgb(Theme::border())));
 
         page = match self.tool {
-            Tool::Home => page.child(crate::presentation::home::home(cx.entity(), &self.engine, cols)),
+            Tool::Home => page.child(crate::presentation::home::home(
+                cx.entity(),
+                &self.engine,
+                cols,
+            )),
             Tool::Info => page.child(self.info_view.clone()),
             Tool::Validate => page.child(self.validate_view.clone()),
             Tool::Merge => page.child(self.merge_view.clone()),
@@ -327,11 +512,12 @@ impl ShellView {
             Tool::DeepInspect => page.child(self.inspect_view.clone()),
             Tool::Settings => page.child(self.settings_view.clone()),
         };
+
         page.with_animation(
             format!("page-{}", self.tool.title()),
-            gpui_kit::Animation::new(std::time::Duration::from_millis(180))
+            gpui_kit::Animation::new(Duration::from_millis(160))
                 .with_easing(gpui_kit::ease_out_quint()),
-            |this, delta| this.opacity(delta).top(px((1.0 - delta) * 8.0)),
+            |this, delta| this.opacity(delta).top(px((1.0 - delta) * 6.0)),
         )
     }
 
@@ -348,11 +534,22 @@ impl ShellView {
                 let first = pdfs[0].clone();
                 match view.tool {
                     Tool::Home => {
-                        view.navigate(Tool::Merge);
+                        // Stay on Home; files are queued in Merge with a toast.
+                        let n = pdfs.len();
                         view.merge_view.update(cx, |v, cx| {
                             v.add_files(pdfs);
                             cx.notify();
                         });
+                        toast(
+                            if crate::presentation::i18n::is_ar() {
+                                crate::presentation::arabic_shape::visual(&format!(
+                                    "تمت إضافة {n} ملف — افتح دمج للمتابعة"
+                                ))
+                            } else {
+                                format!("{n} file(s) added — open Merge to continue")
+                            },
+                            true,
+                        );
                     }
                     Tool::Merge => {
                         view.merge_view.update(cx, |v, cx| {
@@ -360,18 +557,54 @@ impl ShellView {
                             cx.notify();
                         });
                     }
-                    Tool::Info => view.info_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                    Tool::Validate => view.validate_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                    Tool::Split => view.split_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                    Tool::Rotate => view.rotate_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                    Tool::Extract => view.extract_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                    Tool::Organize => view.organize_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                    Tool::Attachments => view.attachments_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                    Tool::Overlay => view.overlay_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                    Tool::Encrypt => view.encrypt_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                    Tool::Decrypt => view.decrypt_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                    Tool::Optimize => view.optimize_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
-                    Tool::DeepInspect => view.inspect_view.update(cx, |v, cx| { v.set_picked(first); cx.notify(); }),
+                    Tool::Info => view.info_view.update(cx, |v, cx| {
+                        v.set_picked(first);
+                        cx.notify();
+                    }),
+                    Tool::Validate => view.validate_view.update(cx, |v, cx| {
+                        v.set_picked(first);
+                        cx.notify();
+                    }),
+                    Tool::Split => view.split_view.update(cx, |v, cx| {
+                        v.set_picked(first);
+                        cx.notify();
+                    }),
+                    Tool::Rotate => view.rotate_view.update(cx, |v, cx| {
+                        v.set_picked(first);
+                        cx.notify();
+                    }),
+                    Tool::Extract => view.extract_view.update(cx, |v, cx| {
+                        v.set_picked(first);
+                        cx.notify();
+                    }),
+                    Tool::Organize => view.organize_view.update(cx, |v, cx| {
+                        v.set_picked(first);
+                        cx.notify();
+                    }),
+                    Tool::Attachments => view.attachments_view.update(cx, |v, cx| {
+                        v.set_picked(first);
+                        cx.notify();
+                    }),
+                    Tool::Overlay => view.overlay_view.update(cx, |v, cx| {
+                        v.set_picked(first);
+                        cx.notify();
+                    }),
+                    Tool::Encrypt => view.encrypt_view.update(cx, |v, cx| {
+                        v.set_picked(first);
+                        cx.notify();
+                    }),
+                    Tool::Decrypt => view.decrypt_view.update(cx, |v, cx| {
+                        v.set_picked(first);
+                        cx.notify();
+                    }),
+                    Tool::Optimize => view.optimize_view.update(cx, |v, cx| {
+                        v.set_picked(first);
+                        cx.notify();
+                    }),
+                    Tool::DeepInspect => view.inspect_view.update(cx, |v, cx| {
+                        v.set_picked(first);
+                        cx.notify();
+                    }),
                     Tool::Settings => {}
                 }
                 cx.notify();
@@ -386,27 +619,38 @@ impl ShellView {
             .flex()
             .flex_col()
             .gap_2()
-            .w(px(340.0));
-        stack = if crate::presentation::i18n::is_ar() {
+            .w(px(350.0));
+        stack = if i18n::is_ar() {
             stack.left(px(16.0))
         } else {
             stack.right(px(16.0))
         };
         for (msg, ok) in drain_toasts() {
+            let color = if ok { Theme::success() } else { Theme::error() };
+            let icon = if ok {
+                IconName::CircleCheck
+            } else {
+                IconName::CircleX
+            };
             stack = stack.child(
-                div()
-                    .flex()
-                    .flex_row()
+                rtl_row()
                     .items_center()
-                    .gap_2()
+                    .gap_2p5()
                     .p_3()
                     .rounded_lg()
                     .bg(rgb(Theme::panel_bg()))
                     .border_1()
-                    .border_color(rgb(if ok { Theme::success() } else { Theme::error() }))
+                    .border_color(rgb(color))
                     .shadow_lg()
-                    .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(if ok { Theme::success() } else { Theme::error() })))
-                    .child(div().text_sm().text_color(rgb(Theme::text())).child(msg)),
+                    .child(Icon::new(icon).size(px(16.0)).text_color(rgb(color)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(Theme::text()))
+                            .child(msg),
+                    ),
             );
         }
         stack
@@ -422,43 +666,61 @@ impl gpui_kit::Focusable for ShellView {
 impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
+        let is_ar = i18n::is_ar();
         let vw = window.viewport_size().width;
-        let compact = vw >= px(760.0) && vw < px(1100.0);
+        let auto_compact = vw >= px(760.0) && vw < px(1060.0);
+        let compact = self.sidebar_collapsed || auto_compact;
         let small = vw < px(760.0);
-        let cols = if vw >= px(1000.0) { 3 } else if vw >= px(640.0) { 2 } else { 1 };
+        let cols = if vw >= px(1020.0) {
+            3
+        } else if vw >= px(640.0) {
+            2
+        } else {
+            1
+        };
 
+        // Keep Settings pinned in the sidebar footer so all 14 main items fit cleanly above.
         let mut nav_items: Vec<gpui_kit::AnyElement> = Vec::new();
         let mut prev_section = "";
-        for t in Tool::ALL {
+        for t in Tool::ALL.into_iter().filter(|t| *t != Tool::Settings) {
             let section = t.section();
             if !compact && !section.is_empty() && section != prev_section {
                 nav_items.push(
                     div()
-                        .mt_4()
-                        .mb_1()
-                        .px_3()
+                        .mt_2p5()
+                        .mb_0p5()
+                        .px_2p5()
+                        .when(is_ar, |d| d.text_right())
                         .text_xs()
-                        .text_color(rgb(Theme::text_muted()))
-                        .child(match section {
-                            "TOOLS" => crate::presentation::i18n::tr("TOOLS", "الأدوات"),
-                            "INSPECT" => crate::presentation::i18n::tr("INSPECT", "الفحص"),
-                            _ => crate::presentation::i18n::tr("SYSTEM", "النظام"),
-                        })
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(Theme::text_dim()))
+                        .child(i18n::section_title(section))
                         .into_any_element(),
                 );
             }
             prev_section = section;
-            nav_items.push(crate::presentation::sidebar::sidebar_item(entity.clone(), t, t == self.tool, compact).into_any_element());
+            nav_items.push(
+                crate::presentation::sidebar::sidebar_item(
+                    entity.clone(),
+                    t,
+                    t == self.tool,
+                    compact,
+                )
+                .into_any_element(),
+            );
         }
 
-        let qpdf_status = {
+        let (qpdf_color, qpdf_text) = {
             let guard = self.engine.lock().unwrap();
             match guard.as_ref() {
                 Some(e) => {
                     let v = e.version();
                     (Theme::success(), format!("QPDF {}.{}.{}", v.0, v.1, v.2))
                 }
-                None => (Theme::error(), "QPDF not found".to_string()),
+                None => (
+                    Theme::error(),
+                    i18n::tr("QPDF not found", "لم يتم العثور على QPDF"),
+                ),
             }
         };
 
@@ -467,29 +729,27 @@ impl Render for ShellView {
         let max_off = f32::from(self.scroll_handle.max_offset().y);
         let cur_off = -f32::from(self.scroll_handle.offset().y);
         let scrollbar = if max_off > 0.0 && viewport_h > 0.0 {
-            let track = (viewport_h - 16.0).max(40.0);
-            let thumb_h = (track * track / (track + max_off)).clamp(24.0, track);
-            let thumb_top = if max_off > 0.0 {
-                (cur_off / max_off) * (track - thumb_h)
-            } else {
-                0.0
-            };
+            let track = (viewport_h - 64.0).max(40.0);
+            let thumb_h = (track * track / (track + max_off)).clamp(28.0, track);
+            let thumb_top = (cur_off / max_off) * (track - thumb_h);
             Some(
                 div()
                     .absolute()
                     .top(px(8.0 + thumb_top))
-                    .right(px(4.0))
+                    .when(!is_ar, |d| d.right(px(4.0)))
+                    .when(is_ar, |d| d.left(px(4.0)))
                     .w(px(6.0))
                     .h(px(thumb_h))
                     .rounded_full()
                     .hover(|s| s.bg(rgb(Theme::accent())))
-                    .bg(rgb(Theme::text_muted())),
+                    .bg(rgba(Theme::with_alpha(Theme::text_dim(), 0x88))),
             )
         } else {
             None
         };
 
         let drop_entity = entity.clone();
+        let status_entity = entity.clone();
         let root = Theme::app_bg()
             .relative()
             .flex()
@@ -511,32 +771,29 @@ impl Render for ShellView {
             .on_action(cx.listener(Self::on_toggle_palette))
             .on_action(cx.listener(Self::on_close_palette))
             .on_action(cx.listener(Self::on_palette_enter));
-        let root = if crate::presentation::i18n::is_ar() {
-            root
-        } else {
-            root
-        };
+
         let mut row = div().flex().flex_1().min_h_0();
-        row = if crate::presentation::i18n::is_ar() {
+        row = if is_ar {
             row.flex_row_reverse()
         } else {
             row.flex_row()
         };
+
         if !small {
             row = row.child(
                 div()
-                    .w(px(if compact { 68.0 } else { 230.0 }))
+                    .w(px(if compact { 64.0 } else { 236.0 }))
                     .h_full()
                     .bg(rgb(Theme::sidebar_bg()))
-                    .when(crate::presentation::i18n::is_ar(), |d| d.border_l_1())
-                    .when(!crate::presentation::i18n::is_ar(), |d| d.border_r_1())
+                    .when(is_ar, |d| d.border_l_1())
+                    .when(!is_ar, |d| d.border_r_1())
                     .border_color(rgb(Theme::border()))
-                    .p_4()
+                    .px_3()
+                    .py_3()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap_2()
                     .on_drop::<ExternalPaths>(Self::drop_handler(entity.clone()))
-                    .child(div().h(px(10.0)))
                     .child(
                         div()
                             .id("sidebar-scroll")
@@ -546,22 +803,59 @@ impl Render for ShellView {
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
-                            .gap_1()
+                            .gap_0p5()
                             .children(nav_items),
                     )
+                    .child(div().h(px(1.0)).w_full().bg(rgb(Theme::border())))
+                    .child(crate::presentation::sidebar::sidebar_item(
+                        entity.clone(),
+                        Tool::Settings,
+                        self.tool == Tool::Settings,
+                        compact,
+                    ))
                     .child(
-                        div().flex().flex_row().items_center().gap_2()
-                            .px_3().py_2().rounded_md()
+                        div()
+                            .id("qpdf-status-pill")
+                            .cursor_pointer()
+                            .flex()
+                            .when(is_ar, |d| d.flex_row_reverse())
+                            .when(!is_ar, |d| d.flex_row())
+                            .items_center()
+                            .gap_2()
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded_md()
                             .bg(rgb(Theme::panel_bg()))
-                            .border_1().border_color(rgb(Theme::border()))
+                            .border_1()
+                            .border_color(rgb(Theme::border()))
+                            .hover(|s| s.border_color(rgb(Theme::accent())))
                             .when(compact, |c| c.justify_center())
-                            .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(qpdf_status.0)))
+                            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                                status_entity.update(cx, |v, cx| {
+                                    v.navigate(Tool::Settings);
+                                    cx.notify();
+                                });
+                            })
+                            .child(
+                                div()
+                                    .w(px(8.0))
+                                    .h(px(8.0))
+                                    .rounded_full()
+                                    .bg(rgb(qpdf_color)),
+                            )
                             .when(!compact, |c| {
-                                c.child(div().text_sm().text_color(rgb(Theme::text_muted())).child(qpdf_status.1.clone()))
+                                c.child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(Theme::text_muted()))
+                                        .child(qpdf_text.clone()),
+                                )
                             }),
                     ),
             );
         }
+
         let mut main_col = div().flex_1().min_w_0().flex().flex_col();
         if small {
             main_col = main_col.child(
@@ -572,11 +866,21 @@ impl Render for ShellView {
                     .gap_2()
                     .px_3()
                     .py_2()
+                    .border_b_1()
+                    .border_color(rgb(Theme::border()))
+                    .bg(rgb(Theme::sidebar_bg()))
                     .overflow_x_scroll()
                     .children(
                         Tool::ALL
                             .iter()
-                            .map(|t| crate::presentation::sidebar::chip(entity.clone(), *t, *t == self.tool).into_any_element())
+                            .map(|t| {
+                                crate::presentation::sidebar::chip(
+                                    entity.clone(),
+                                    *t,
+                                    *t == self.tool,
+                                )
+                                .into_any_element()
+                            })
                             .collect::<Vec<_>>(),
                     ),
             );
@@ -594,23 +898,26 @@ impl Render for ShellView {
                         .overflow_y_scroll()
                         .on_drop::<ExternalPaths>(Self::drop_handler(entity.clone()))
                         .child(
-                            div()
-                                .p_8()
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .max_w(px(860.0))
-                                        .when(crate::presentation::i18n::is_ar(), |d| d.ml_auto())
-                                        .child(self.workspace(cx, cols)),
-                                ),
+                            div().px_8().py_6().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(900.0))
+                                    .when(is_ar, |d| d.ml_auto())
+                                    .child(self.workspace(cx, cols)),
+                            ),
                         ),
                 )
-                .when(scrollbar.is_some(), |c| c.child(scrollbar.unwrap())),
+                .when_some(scrollbar, |c, sb| c.child(sb)),
         );
+
         row = row.child(main_col);
-        root.child(crate::presentation::titlebar::titlebar(entity.clone())).child(row)
-            .on_drop::<ExternalPaths>(Self::drop_handler(drop_entity))
-            .when(self.show_palette, |r| r.child(self.palette_overlay(cx)))
-            .when(!drain_toasts().is_empty(), |r| r.child(self.toasts_overlay()))
+        root.child(crate::presentation::titlebar::titlebar(
+            entity.clone(),
+            self.sidebar_collapsed,
+        ))
+        .child(row)
+        .on_drop::<ExternalPaths>(Self::drop_handler(drop_entity))
+        .when(self.show_palette, |r| r.child(self.palette_overlay(cx)))
+        .when(!drain_toasts().is_empty(), |r| r.child(self.toasts_overlay()))
     }
 }

@@ -350,14 +350,51 @@ pub fn visual(s: &str) -> String {
     }
     let rtl = runs.iter().any(|(c, _)| *c == Cls::Ar);
     let mut out = String::new();
-    let rendered: Vec<String> = runs
+    let mut rendered: Vec<String> = runs
         .iter()
         .map(|(c, v)| if *c == Cls::Ar { shape_run(v) } else { v.iter().collect() })
         .collect();
+    if rtl {
+        // Bidi-lite: leading neutral punctuation of an LTR run (e.g. ".pdf")
+        // moves to the run's end so it sits next to the Arabic text.
+        for r in &mut rendered {
+            let punct_len: usize = r
+                .chars()
+                .take_while(|c| !c.is_alphanumeric() && !c.is_whitespace())
+                .map(|c| c.len_utf8())
+                .sum();
+            if punct_len > 0 && punct_len < r.len() {
+                let tail = r.split_off(punct_len);
+                *r = format!("{tail}{}", r);
+            }
+        }
+    }
     if rtl {
         for r in rendered.iter().rev() { out.push_str(r); }
     } else {
         for r in &rendered { out.push_str(r); }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visual;
+
+    // Expected sequences cross-checked against arabic-reshaper + python-bidi.
+    #[test]
+    fn shapes_words() {
+        assert_eq!(visual("دمج"), "\u{fe9e}\u{fee3}\u{fea9}");
+        assert_eq!(
+            visual("تنظيم الصفحات"),
+            "\u{fe95}\u{fe8e}\u{fea4}\u{fed4}\u{febc}\u{fedf}\u{fe8d} \u{fee2}\u{fef4}\u{fec8}\u{fee8}\u{fe97}"
+        );
+        assert_eq!(visual("ملف.pdf"), "pdf.\u{fed2}\u{fee0}\u{fee3}");
+    }
+
+    #[test]
+    fn cursor_maps_into_visual() {
+        let v = super::visual_cursor("دمج", 0);
+        assert_eq!(v, "\u{fe9e}\u{fee3}\u{fea9}".len());
+    }
 }
