@@ -48,6 +48,17 @@ impl TextInput {
         &self.content
     }
 
+    pub fn handle(&self) -> &FocusHandle {
+        &self.focus_handle
+    }
+
+    pub fn clear(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.content.clear();
+        self.cursor = 0;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.notify();
+    }
+
     fn display(&self) -> (String, usize) {
         // (display text, cursor byte offset within display text)
         if self.masked && !self.content.is_empty() {

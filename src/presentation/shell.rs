@@ -9,6 +9,7 @@ use crate::application::{engine_handle, EngineHandle, PdfEngine};
 use crate::infrastructure::config;
 use crate::infrastructure::qpdf::{QpdfEngine, StdRunner};
 use crate::presentation::components::drop::pdf_paths;
+use crate::presentation::components::text_input::TextInput;
 use crate::presentation::state::Tool;
 use crate::presentation::theme::Theme;
 use crate::presentation::views::{
@@ -18,7 +19,10 @@ use crate::presentation::views::{
 
 gpui_kit::actions!(
     shell_nav,
-    [NextTool, PrevTool, Tool1, Tool2, Tool3, Tool4, Tool5, Tool6, Tool7, Tool8, Tool9]
+    [
+        NextTool, PrevTool, Tool1, Tool2, Tool3, Tool4, Tool5, Tool6, Tool7, Tool8, Tool9,
+        TogglePalette, ClosePalette, PaletteEnter
+    ]
 );
 
 /// Root view: custom titlebar + sidebar navigation + scrollable workspace.
@@ -28,6 +32,8 @@ pub struct ShellView {
     focus_handle: gpui_kit::FocusHandle,
     scroll_handle: ScrollHandle,
     sidebar_scroll: ScrollHandle,
+    show_palette: bool,
+    palette_input: Entity<TextInput>,
     saved_bounds: Option<gpui_kit::Bounds<gpui_kit::Pixels>>,
     info_view: Entity<InfoView>,
     validate_view: Entity<ValidateView>,
@@ -66,12 +72,16 @@ impl ShellView {
         .ok()
         .map(|e| Arc::new(e) as _);
         let handle = engine_handle(engine);
+        let palette_input = cx.new(|cx| TextInput::new(cx, "Search tools…", false));
+        cx.observe(&palette_input, |_, _, cx| cx.notify()).detach();
         Self {
             tool: Tool::Home,
             focus_handle: cx.focus_handle(),
             engine: handle.clone(),
             scroll_handle: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
+            show_palette: false,
+            palette_input,
             saved_bounds: None,
             info_view: cx.new(|cx| InfoView::new(cx, handle.clone())),
             validate_view: cx.new(|_| ValidateView::new(handle.clone())),
@@ -124,6 +134,113 @@ impl ShellView {
     fn on_tool7(&mut self, _: &Tool7, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(6, cx); }
     fn on_tool8(&mut self, _: &Tool8, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(7, cx); }
     fn on_tool9(&mut self, _: &Tool9, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(8, cx); }
+
+    fn filtered_tools(&self, cx: &gpui_kit::App) -> Vec<Tool> {
+        let q = self.palette_input.read(cx).content().trim().to_lowercase();
+        Tool::ALL
+            .iter()
+            .copied()
+            .filter(|t| q.is_empty() || t.title().to_lowercase().contains(&q))
+            .collect()
+    }
+
+    fn on_toggle_palette(&mut self, _: &TogglePalette, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_palette = !self.show_palette;
+        if self.show_palette {
+            let handle = self.palette_input.read(cx).handle().clone();
+            window.focus(&handle, cx);
+        }
+        cx.notify();
+    }
+
+    fn on_close_palette(&mut self, _: &ClosePalette, _: &mut Window, cx: &mut Context<Self>) {
+        if self.show_palette {
+            self.show_palette = false;
+            cx.notify();
+        }
+    }
+
+    fn on_palette_enter(&mut self, _: &PaletteEnter, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.show_palette {
+            return;
+        }
+        if let Some(first) = self.filtered_tools(cx).first().copied() {
+            self.navigate(first);
+            self.show_palette = false;
+            cx.notify();
+        }
+    }
+
+    fn palette_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        let tools = self.filtered_tools(cx);
+        let rows: Vec<_> = tools
+            .iter()
+            .map(|t| {
+                let e = entity.clone();
+                let tool = *t;
+                div()
+                    .id(format!("palette-{}", t.title()))
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .hover(|s| s.bg(rgb(Theme::hover_bg())))
+                    .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                        e.update(cx, |v, cx| {
+                            v.navigate(tool);
+                            v.show_palette = false;
+                            cx.notify();
+                        });
+                    })
+                    .child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tool_title(tool)))
+                    .child(div().flex_1())
+                    .child(div().text_xs().text_color(rgb(Theme::text_muted())).child(tool.section()))
+            })
+            .collect();
+        div()
+            .absolute()
+            .inset_0()
+            .bg(gpui_kit::rgba(0x00000059))
+            .on_mouse_up(MouseButton::Left, {
+                let e = entity.clone();
+                move |_, _, cx| {
+                    e.update(cx, |v, cx| {
+                        v.show_palette = false;
+                        cx.notify();
+                    });
+                }
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top(px(72.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .flex()
+                    .flex_row()
+                    .justify_center()
+                    .child(
+                        div()
+                            .w(px(520.0))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .p_2()
+                            .rounded_lg()
+                            .bg(rgb(Theme::panel_bg()))
+                            .border_1()
+                            .border_color(rgb(Theme::border()))
+                            .shadow_lg()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(self.palette_input.clone())
+                            .children(rows),
+                    ),
+            )
+    }
 
     fn tool_card(entity: Entity<Self>, tool: Tool, index: usize) -> impl IntoElement {
         div()
@@ -370,6 +487,21 @@ impl ShellView {
             .child(div().text_sm().text_color(rgb(Theme::text())).child("GPDF Studio"))
             .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
             .child(
+                div().id("win-search").px_3().py_1().rounded_full().cursor_pointer()
+                    .border_1().border_color(rgb(Theme::border()))
+                    .text_xs().text_color(rgb(Theme::text_muted()))
+                    .hover(|s| s.bg(rgb(Theme::hover_bg())))
+                    .on_mouse_up(MouseButton::Left, {
+                        let entity = entity.clone();
+                        move |_, window, cx| {
+                            entity.update(cx, |v, cx| {
+                                v.on_toggle_palette(&TogglePalette, window, cx);
+                            });
+                        }
+                    })
+                    .child("Search tools  Ctrl+K"),
+            )
+            .child(
                 div().id("win-min").px_3().py_1().rounded_md().cursor_pointer()
                     .window_control_area(WindowControlArea::Min)
                     .text_color(rgb(Theme::text_muted()))
@@ -493,6 +625,7 @@ impl Render for ShellView {
 
         let drop_entity = entity.clone();
         let root = Theme::app_bg()
+            .relative()
             .flex()
             .flex_col()
             .key_context("Shell")
@@ -507,7 +640,10 @@ impl Render for ShellView {
             .on_action(cx.listener(Self::on_tool6))
             .on_action(cx.listener(Self::on_tool7))
             .on_action(cx.listener(Self::on_tool8))
-            .on_action(cx.listener(Self::on_tool9));
+            .on_action(cx.listener(Self::on_tool9))
+            .on_action(cx.listener(Self::on_toggle_palette))
+            .on_action(cx.listener(Self::on_close_palette))
+            .on_action(cx.listener(Self::on_palette_enter));
         let root = if crate::presentation::i18n::is_ar() {
             root
         } else {
@@ -608,5 +744,6 @@ impl Render for ShellView {
         row = row.child(main_col);
         root.child(self.titlebar(entity.clone())).child(row)
             .on_drop::<ExternalPaths>(Self::drop_handler(drop_entity))
+            .when(self.show_palette, |r| r.child(self.palette_overlay(cx)))
     }
 }
