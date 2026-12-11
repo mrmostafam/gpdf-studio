@@ -16,10 +16,16 @@ use crate::presentation::views::{
     OptimizeView, OrganizeView, OverlayView, RotateView, SettingsView, SplitView, ValidateView,
 };
 
+gpui_kit::actions!(
+    shell_nav,
+    [NextTool, PrevTool, Tool1, Tool2, Tool3, Tool4, Tool5, Tool6, Tool7, Tool8, Tool9]
+);
+
 /// Root view: custom titlebar + sidebar navigation + scrollable workspace.
 pub struct ShellView {
     tool: Tool,
     engine: EngineHandle,
+    focus_handle: gpui_kit::FocusHandle,
     scroll_handle: ScrollHandle,
     sidebar_scroll: ScrollHandle,
     saved_bounds: Option<gpui_kit::Bounds<gpui_kit::Pixels>>,
@@ -49,6 +55,10 @@ impl ShellView {
             crate::presentation::i18n::Lang::En
         });
         Theme::set_dark(settings.theme.as_deref() != Some("light"));
+        #[cfg(windows)]
+        if let Some(c) = Theme::detect_system_accent() {
+            Theme::set_system_accent(Some(c));
+        }
         let engine: Option<Arc<dyn PdfEngine>> = QpdfEngine::new(
             settings.qpdf_path.as_deref(),
             Arc::new(StdRunner),
@@ -58,6 +68,7 @@ impl ShellView {
         let handle = engine_handle(engine);
         Self {
             tool: Tool::Home,
+            focus_handle: cx.focus_handle(),
             engine: handle.clone(),
             scroll_handle: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
@@ -83,6 +94,36 @@ impl ShellView {
         self.tool = tool;
         self.scroll_handle.set_offset(Point::default());
     }
+
+    fn cycle(&mut self, dir: i32, cx: &mut Context<Self>) {
+        let idx = Tool::ALL.iter().position(|t| *t == self.tool).unwrap_or(0) as i32;
+        let next = (idx + dir).rem_euclid(Tool::ALL.len() as i32) as usize;
+        self.navigate(Tool::ALL[next]);
+        cx.notify();
+    }
+
+    fn goto_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(t) = Tool::ALL.get(index) {
+            self.navigate(*t);
+            cx.notify();
+        }
+    }
+
+    fn on_next(&mut self, _: &NextTool, _: &mut Window, cx: &mut Context<Self>) {
+        self.cycle(1, cx);
+    }
+    fn on_prev(&mut self, _: &PrevTool, _: &mut Window, cx: &mut Context<Self>) {
+        self.cycle(-1, cx);
+    }
+    fn on_tool1(&mut self, _: &Tool1, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(0, cx); }
+    fn on_tool2(&mut self, _: &Tool2, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(1, cx); }
+    fn on_tool3(&mut self, _: &Tool3, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(2, cx); }
+    fn on_tool4(&mut self, _: &Tool4, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(3, cx); }
+    fn on_tool5(&mut self, _: &Tool5, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(4, cx); }
+    fn on_tool6(&mut self, _: &Tool6, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(5, cx); }
+    fn on_tool7(&mut self, _: &Tool7, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(6, cx); }
+    fn on_tool8(&mut self, _: &Tool8, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(7, cx); }
+    fn on_tool9(&mut self, _: &Tool9, _: &mut Window, cx: &mut Context<Self>) { self.goto_index(8, cx); }
 
     fn tool_card(entity: Entity<Self>, tool: Tool, index: usize) -> impl IntoElement {
         div()
@@ -118,7 +159,33 @@ impl ShellView {
             .copied()
             .filter(|t| !matches!(t, Tool::Home | Tool::Settings))
             .collect();
-        let mut grid = div().flex().flex_col().gap_3().w_full();
+        let qpdf_big = {
+            let guard = self.engine.lock().unwrap();
+            match guard.as_ref() {
+                Some(e) => {
+                    let v = e.version();
+                    format!("{}.{}.{}", v.0, v.1, v.2)
+                }
+                None => "—".to_string(),
+            }
+        };
+        let stat = |big: String, label: &'static str| {
+            div()
+                .flex_1()
+                .p_4()
+                .rounded_md()
+                .bg(rgb(Theme::panel_bg()))
+                .border_1()
+                .border_color(rgb(Theme::border()))
+                .child(div().text_2xl().text_color(rgb(Theme::accent())).child(big))
+                .child(div().mt_1().text_sm().text_color(rgb(Theme::text_muted())).child(label))
+        };
+        let mut grid = div().flex().flex_col().gap_3().w_full().child(
+            div().flex().flex_row().gap_3()
+                .child(stat(qpdf_big, "QPDF version"))
+                .child(stat(format!("{}", tools.len()), "PDF tools"))
+                .child(stat("AES-256".into(), "Encryption")),
+        );
         for (i, row) in tools.chunks(cols.max(1)).enumerate() {
             let mut r = div().flex().flex_row().gap_3();
             for (j, t) in row.iter().enumerate() {
@@ -353,6 +420,12 @@ impl ShellView {
     }
 }
 
+impl gpui_kit::Focusable for ShellView {
+    fn focus_handle(&self, _: &gpui_kit::App) -> gpui_kit::FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
@@ -419,7 +492,22 @@ impl Render for ShellView {
         };
 
         let drop_entity = entity.clone();
-        let root = Theme::app_bg().flex().flex_col();
+        let root = Theme::app_bg()
+            .flex()
+            .flex_col()
+            .key_context("Shell")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::on_next))
+            .on_action(cx.listener(Self::on_prev))
+            .on_action(cx.listener(Self::on_tool1))
+            .on_action(cx.listener(Self::on_tool2))
+            .on_action(cx.listener(Self::on_tool3))
+            .on_action(cx.listener(Self::on_tool4))
+            .on_action(cx.listener(Self::on_tool5))
+            .on_action(cx.listener(Self::on_tool6))
+            .on_action(cx.listener(Self::on_tool7))
+            .on_action(cx.listener(Self::on_tool8))
+            .on_action(cx.listener(Self::on_tool9));
         let root = if crate::presentation::i18n::is_ar() {
             root
         } else {

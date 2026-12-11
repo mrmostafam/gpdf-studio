@@ -6,6 +6,7 @@ mod presentation;
 use gpui_kit::{prelude::*, px, size, App, Bounds, KeyBinding, TaskExt, WindowBounds, WindowOptions};
 
 use presentation::components::text_input::{Backspace, Delete, End, Home, Left, Paste, Right};
+use presentation::shell::{NextTool, PrevTool, Tool1, Tool2, Tool3, Tool4, Tool5, Tool6, Tool7, Tool8, Tool9};
 use presentation::ShellView;
 use tracing::info;
 
@@ -34,6 +35,17 @@ fn main() {
             KeyBinding::new("end", End, None),
             KeyBinding::new("ctrl-v", Paste, None),
             KeyBinding::new("cmd-v", Paste, None),
+            KeyBinding::new("ctrl-1", Tool1, None),
+            KeyBinding::new("ctrl-2", Tool2, None),
+            KeyBinding::new("ctrl-3", Tool3, None),
+            KeyBinding::new("ctrl-4", Tool4, None),
+            KeyBinding::new("ctrl-5", Tool5, None),
+            KeyBinding::new("ctrl-6", Tool6, None),
+            KeyBinding::new("ctrl-7", Tool7, None),
+            KeyBinding::new("ctrl-8", Tool8, None),
+            KeyBinding::new("ctrl-9", Tool9, None),
+            KeyBinding::new("ctrl-tab", NextTool, None),
+            KeyBinding::new("ctrl-shift-tab", PrevTool, None),
         ]);
         let bounds = Bounds::centered(None, size(px(1100.0), px(700.0)), cx);
         if let Err(e) = cx.open_window(

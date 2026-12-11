@@ -3,6 +3,7 @@ use std::sync::RwLock;
 use gpui_kit::{div, rgb, Styled};
 
 static DARK: RwLock<bool> = RwLock::new(true);
+static ACCENT_OVERRIDE: RwLock<Option<u32>> = RwLock::new(None);
 
 /// Premium theme tokens. Presentation-only; domain never sees these.
 /// Values switch live between dark (default) and light.
@@ -34,7 +35,38 @@ impl Theme {
         Self::pick(0x2c2c38, 0xd5d5df)
     }
     pub fn accent() -> u32 {
+        if let Some(c) = *ACCENT_OVERRIDE.read().unwrap() {
+            return c;
+        }
         Self::pick(0x7c5cff, 0x6a4cff)
+    }
+
+    /// Override the accent (e.g. from the Windows system accent color).
+    pub fn set_system_accent(color: Option<u32>) {
+        *ACCENT_OVERRIDE.write().unwrap() = color;
+    }
+
+    /// Read the Windows accent color from the registry (best-effort).
+    #[cfg(windows)]
+    pub fn detect_system_accent() -> Option<u32> {
+        let out = std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\DWM",
+                "/v",
+                "AccentColor",
+            ])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        for tok in text.split_whitespace() {
+            if tok.len() == 10 && tok.starts_with("0x") {
+                if let Ok(v) = u32::from_str_radix(&tok[2..], 16) {
+                    return Some(v & 0x00FF_FFFF);
+                }
+            }
+        }
+        None
     }
     pub fn accent_hover() -> u32 {
         Self::pick(0x8f74ff, 0x5a3df0)
