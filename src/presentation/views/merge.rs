@@ -80,7 +80,7 @@ impl MergeView {
         panel = match &self.status {
             Status::Idle => panel.child(
                 div().text_color(rgb(Theme::TEXT_MUTED))
-                    .child("Add at least two PDFs, choose an output file, then click Merge."),
+                    .child("Drag PDFs here or click Add PDFs, choose an output file, then click Merge."),
             ),
             Status::Running => panel.child(div().text_color(rgb(Theme::TEXT)).child("Merging…")),
             Status::Done(report) => {
@@ -114,6 +114,7 @@ impl MergeView {
 impl Render for MergeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
+        let drop_entity = cx.entity();
         let add_entity = cx.entity();
         let out_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
@@ -134,6 +135,12 @@ impl Render for MergeView {
             .flex_col()
             .gap_4()
             .max_w(px(640.0))
+            .on_drop::<gpui::ExternalPaths>(move |paths, _, cx| {
+                let pdfs = crate::presentation::components::drop::pdf_paths(paths);
+                if !pdfs.is_empty() {
+                    drop_entity.update(cx, |v, cx| { v.files.extend(pdfs); v.status = Status::Idle; cx.notify(); });
+                }
+            })
             .child(
                 div().flex().flex_row().gap_3().items_center()
                     .child(button("merge-add", "Add PDFs…", false, move |_, _, cx| {

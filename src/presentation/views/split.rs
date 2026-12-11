@@ -99,6 +99,7 @@ impl SplitView {
 impl Render for SplitView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
+        let drop_entity = cx.entity();
         let browse_entity = cx.entity();
         let dir_entity = cx.entity();
         let mode_each = cx.entity();
@@ -116,6 +117,11 @@ impl Render for SplitView {
             .flex_col()
             .gap_4()
             .max_w(px(640.0))
+            .on_drop::<gpui::ExternalPaths>(move |paths, _, cx| {
+                if let Some(p) = crate::presentation::components::drop::pdf_paths(paths).into_iter().next() {
+                    drop_entity.update(cx, |v, cx| { v.picked = Some(p); v.status = Status::Idle; cx.notify(); });
+                }
+            })
             .child(file_row(
                 "PDF file",
                 self.picked.as_ref(),

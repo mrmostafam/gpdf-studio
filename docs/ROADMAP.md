@@ -39,8 +39,10 @@
       merge+optimize) ✅, `DEVELOPMENT.md` + distribution notes ✅, CI workflow ✅
       (`.github/workflows/build.yml`, first run will prove Linux), release build ✅
       (`target\release\gpdf-studio.exe` launches).
-  - Deferred: drag-and-drop, screenshot/accessibility audit, QPDF bundling in an
-    installer, operation history, light theme, Arabic/RTL.
+  - Drag-and-drop: OS file drops wired via GPUI `ExternalPaths` (Merge appends all
+    PDFs; single-file tools take the first PDF). Internal list drag-reorder TBD.
+  - Deferred: screenshot/accessibility audit, QPDF bundling in an installer,
+    operation history, light theme, Arabic/RTL.
   - Settings: persisted QPDF path (`%APPDATA%/gpdf-studio/settings.json` via `dirs`),
     live-applied through a shared `EngineHandle` (all views re-read per run);
     status panel shows executable + version, or install guidance when missing.
