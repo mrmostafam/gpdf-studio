@@ -27,7 +27,9 @@ fn main() {
         Err(e) => tracing::warn!("qpdf not available yet: {e}"),
     }
 
-    gpui_kit::application().run(|cx: &mut App| {
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::AllAssets)
+        .run(|cx: &mut App| {
         gpui_kit::init(cx);
         cx.bind_keys([
             KeyBinding::new("backspace", Backspace, None),
