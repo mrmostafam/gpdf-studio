@@ -25,4 +25,17 @@ pub trait PdfEngine: Send + Sync {
     fn run(&self, op: &Operation) -> AppResult<ProcessOutput>;
     fn version(&self) -> (u32, u32, u32);
     fn executable(&self) -> &std::path::Path;
+
+    /// Cancellation token observed by the running operation. Engines that
+    /// support cancellation return their live token; the default is a
+    /// throwaway token (cancellation unsupported).
+    fn cancel_token(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))
+    }
+
+    /// Ask the currently running operation to abort (no-op by default).
+    fn request_cancel(&self) {}
+
+    /// Clear any stale cancel request so the next run starts clean.
+    fn reset_cancel(&self) {}
 }

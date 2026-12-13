@@ -1,6 +1,9 @@
 use std::ffi::OsString;
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use crate::application::ProcessOutput;
 use crate::domain::error::{AppError, AppResult};
@@ -8,26 +11,99 @@ use crate::domain::error::{AppError, AppResult};
 /// Runs one external process. Mockable for deterministic tests (DIP).
 pub trait ProcessRunner: Send + Sync {
     fn run(&self, exe: &Path, args: &[OsString]) -> AppResult<ProcessOutput>;
+
+    /// Like `run`, but polls `cancel` and kills the child when it flips.
+    /// Default: honor a pre-set token, otherwise delegate to `run`.
+    fn run_cancellable(
+        &self,
+        exe: &Path,
+        args: &[OsString],
+        cancel: &AtomicBool,
+    ) -> AppResult<ProcessOutput> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(AppError::Cancelled);
+        }
+        self.run(exe, args)
+    }
 }
 
 /// `std::process` implementation. Never a shell; argv passed element-wise.
-/// Note: cancellation is not supported by this runner yet (Phase 4+).
 pub struct StdRunner;
 
 impl ProcessRunner for StdRunner {
     fn run(&self, exe: &Path, args: &[OsString]) -> AppResult<ProcessOutput> {
-        let output = Command::new(exe)
-            .args(args)
+        self.run_cancellable(exe, args, &AtomicBool::new(false))
+    }
+
+    fn run_cancellable(
+        &self,
+        exe: &Path,
+        args: &[OsString],
+        cancel: &AtomicBool,
+    ) -> AppResult<ProcessOutput> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(AppError::Cancelled);
+        }
+        let mut cmd = Command::new(exe);
+        cmd.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
+            .stderr(Stdio::piped());
+        // CREATE_NO_WINDOW: qpdf.exe is a console app, and a GUI parent would
+        // otherwise flash a console window over the UI on every spawn.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let mut child = cmd
+            .spawn()
             .map_err(|e| AppError::Other(format!("failed to start {}: {e}", exe.display())))?;
+        // Drain both pipes on threads so a chatty child cannot deadlock.
+        let mut out_pipe = child.stdout.take();
+        let out_thread = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(p) = out_pipe.as_mut() {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let mut err_pipe = child.stderr.take();
+        let err_thread = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(p) = err_pipe.as_mut() {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let status = loop {
+            if cancel.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_thread.join();
+                let _ = err_thread.join();
+                return Err(AppError::Cancelled);
+            }
+            match child.try_wait() {
+                Ok(Some(s)) => break s,
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(e) => {
+                    let _ = out_thread.join();
+                    let _ = err_thread.join();
+                    return Err(AppError::Other(format!(
+                        "waiting for {} failed: {e}",
+                        exe.display()
+                    )));
+                }
+            }
+        };
+        let stdout = out_thread.join().unwrap_or_default();
+        let stderr = err_thread.join().unwrap_or_default();
         Ok(ProcessOutput {
-            exit_code: output.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stdout_bytes: output.stdout.clone(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            exit_code: status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+            stdout_bytes: stdout,
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
         })
     }
 }

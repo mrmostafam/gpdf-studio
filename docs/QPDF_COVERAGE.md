@@ -26,8 +26,8 @@ Legend: ✅ in app · 🟡 partial · 🔴 missing · ⛔ excluded on purpose
 | Validate | `--check` (+`--check-linearization` via check text) | ✅ |
 | Deep inspection | `--show-object/--show-pages/--show-xref/--raw-stream-data` | ✅ Deep Inspect tool |
 | QDF mode (inspect structure as text) | `--qdf` | ✅ Deep Inspect (export + preview) |
-| JSON metadata edit | `--json-input --update-from-json` | 🔴 planned |
-| Page labels editing | `--set-page-labels` / JSON | 🔴 planned |
+| JSON metadata edit | `--json-input --update-from-json` | ✅ Metadata & Labels tool (two-step engine run, live-verified) |
+| Page labels editing | `--set-page-labels` / JSON | ✅ Metadata & Labels tool |
 | Replace input in place | `--replace-input` | ⛔ refused (safety: outputs always separate) |
 | Weak crypto (40-bit / RC4) | `--allow-weak-crypto` | ⛔ refused |
 | Forensic password modes | `--password-is-hex-key` etc. | ⛔ out of scope |

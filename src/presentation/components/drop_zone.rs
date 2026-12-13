@@ -1,6 +1,8 @@
-use gpui_kit::{div, prelude::*, px, rgb, App, MouseButton, MouseUpEvent, Window};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::{
+    div, prelude::*, px, rgb, rgba, App, ClickEvent, FontWeight, StatefulInteractiveElement, Window,
+};
 
 use crate::presentation::theme::Theme;
 
@@ -10,29 +12,58 @@ pub fn drop_zone(
     id: &str,
     label: String,
     sublabel: String,
-    on_click: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     div()
         .id(id.to_string())
         .w_full()
-        .p_6()
-        .rounded_lg()
+        .py_8()
+        .px_6()
+        .rounded_xl()
         .border_1()
         .border_dashed()
-        .border_color(rgb(Theme::accent()))
-        .bg(gpui_kit::rgba(Theme::accent_tint_soft()))
+        .border_color(rgba(Theme::with_alpha(Theme::accent(), 0x99)))
+        .bg(rgba(Theme::accent_tint_soft()))
         .flex()
         .flex_col()
         .items_center()
-        .gap_1()
+        .justify_center()
+        .gap_2()
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(Theme::hover_bg())))
-        .on_mouse_up(MouseButton::Left, on_click)
+        .hover(|s| {
+            s.bg(rgba(Theme::accent_tint()))
+                .border_color(rgb(Theme::accent()))
+        })
+        // on_click (not on_mouse_up): external drops synthesize a MouseUp with no
+        // preceding MouseDown inside the app, which must not open the picker.
+        .on_click(on_click)
         .child(
-            Icon::new(IconName::FileDown)
-                .size(px(34.0))
-                .text_color(rgb(Theme::accent())),
+            div()
+                .w(px(48.0))
+                .h(px(48.0))
+                .rounded_full()
+                .bg(rgba(Theme::accent_tint()))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(IconName::FileDown)
+                        .size(px(24.0))
+                        .text_color(rgb(Theme::accent())),
+                ),
         )
-        .child(div().mt_1().text_color(rgb(Theme::text())).child(label))
-        .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(sublabel))
+        .child(
+            div()
+                .mt_1()
+                .text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(Theme::text()))
+                .child(label),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(Theme::text_muted()))
+                .child(sublabel),
+        )
 }

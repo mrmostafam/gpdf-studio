@@ -47,7 +47,28 @@
     strings still English (wrap with `tr()` incrementally).
   - Light theme: `Theme` token fns switch dark/light live from Settings
     (persisted `theme`/`lang` in settings.json).
-  - Deferred: screenshot/accessibility audit, operation history, full string localization.
+  - Deferred: screenshot/accessibility audit, full string localization.
+  - Later: recent files + operation history on Home ✅, auto-suggested output
+    names ✅, open-with from Explorer (CLI args + installer ProgId) ✅, cancel
+    running operations ✅, batch mode (all applicable tools) ✅,
+    encrypt/optimize presets ✅, page-range chips + live preview ✅,
+    Metadata & Page Labels tool ✅, window-bounds persistence ✅, system
+    light/dark theme ✅, open-output-after-success ✅, tooltips ✅,
+    last-used options per tool ✅, installer PDF-assoc toggle ✅, modal
+    Ctrl+K palette (scroll/click/keyboard isolation + occlude) ✅,
+    Render & Extract tool via Pdfium (PNG/text/images/watermark) ✅,
+    visual page-picker with thumbnails (Organize/Extract) ✅, Ctrl+K
+    palette keyboard navigation ✅. Arabic UI infrastructure (i18n/RTL
+    shaping) exists but is currently disabled in the shell (forced
+    English) pending a rework.
+  - Later still: visual page-picker extended to Rotate ✅, page-preview
+    toggle (auto-off over 50 pages) ✅, reduce-motion setting ✅, Tab/Shift+Tab
+    field navigation ✅, shell split (overlays/toasts modules) ✅,
+    event-driven toasts (no more 300ms polling) ✅, shared RunState status
+    panels for simple tools ✅.
+  - Still deferred: OCR (explicitly postponed by request; needs a bundled
+    Tesseract sidecar), full screen-reader accessibility (GPUI limits;
+    keyboard flows + tooltips covered).
   - Packaging: `scripts/package-windows.ps1` builds release + stages folder/zip,
     optionally bundling QPDF sidecar (verified: empty PATH still finds it).
     `dist/gpdf-studio-0.1.0-win64.zip` (8.2 MB with QPDF) produced locally.

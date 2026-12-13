@@ -1,33 +1,33 @@
 use std::path::PathBuf;
 
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
 
 use crate::application::{decrypt_pdf, DecryptReport, EngineHandle};
 use crate::domain::error::AppError;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
-
-use crate::presentation::components::button::{button, button_with_icon};
+use crate::presentation::components::button::{action_button, toggle_switch};
 use crate::presentation::components::drop_zone::drop_zone;
-use crate::presentation::components::file_row::file_row;
+use crate::presentation::components::file_row::{file_row, picked_file_card};
 use crate::presentation::components::text_input::TextInput;
+use crate::presentation::components::ui::{
+    field_label, rtl_row, section_card,
+};
+use crate::presentation::i18n;
 use crate::presentation::theme::Theme;
 
-enum Status {
-    Idle,
-    Running,
-    Done(DecryptReport),
-    Failed { message: String, details: Option<String> },
-}
+type Status = crate::presentation::components::ui::RunState<DecryptReport>;
 
 /// Decrypt PDF tool: remove a known password into a separate copy.
 pub struct DecryptView {
     engine: EngineHandle,
     picked: Option<PathBuf>,
+    extra_files: Vec<PathBuf>,
     output: Option<PathBuf>,
     password_input: Entity<TextInput>,
     remove_restrictions: bool,
     status: Status,
+    show_details: bool,
     task: Option<Task<()>>,
 }
 
@@ -36,21 +36,33 @@ impl DecryptView {
         Self {
             engine,
             picked: None,
+            extra_files: Vec::new(),
             output: None,
             password_input: cx.new(|cx| TextInput::new_localized(cx, "File password", "كلمة مرور الملف", true)),
-            remove_restrictions: false,
+            remove_restrictions: crate::presentation::components::ui::last_options("decrypt")
+                .and_then(|v| v.get("remove_restrictions")?.as_bool())
+                .unwrap_or(false),
             status: Status::Idle,
+            show_details: false,
             task: None,
         }
     }
 
     pub fn set_picked(&mut self, path: PathBuf) {
-        self.picked = Some(path);
-        self.status = Status::Idle;
+        self.add_files(vec![path]);
     }
 
-    fn label(text: &str) -> gpui_kit::Div {
-        div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
+    pub fn add_files(&mut self, files: Vec<PathBuf>) {
+        for path in files {
+            if self.picked.is_none() {
+                crate::presentation::components::ui::on_picked(&mut self.output, &path, "decrypted");
+                self.picked = Some(path);
+            } else if self.picked.as_deref() != Some(path.as_path()) && !self.extra_files.contains(&path) {
+                crate::presentation::components::ui::record_recent(&path);
+                self.extra_files.push(path);
+            }
+        }
+        self.status = Status::Idle;
     }
 
     fn default_output_name(picked: &Option<PathBuf>) -> String {
@@ -63,31 +75,39 @@ impl DecryptView {
         }
     }
 
-    fn status_panel(&self) -> gpui_kit::Div {
-        let mut panel = Theme::panel();
-        panel = match &self.status {
-            Status::Idle => panel.child(
-                div().text_color(rgb(Theme::text_muted()))
-                    .child(crate::presentation::i18n::tr("Creates an unprotected copy. The original file is never changed. Only decrypt files you are authorized to open.", "يُنشئ نسخة غير محمية. الأصل لا يتغير أبدًا. فكّ تشفير الملفات المصرح لك بفتحها فقط.")),
-            ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Decrypting…", "جارٍ فك التشفير…"))),
-            Status::Done(report) => panel
-                .child(div().text_color(rgb(0x46a758)).child(crate::presentation::i18n::tr("Decryption complete", "اكتمل فك التشفير")))
-                .child(
-                    div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
-                        .child(format!("Saved to {}", report.output.display())),
-                ),
-            Status::Failed { message, details } => {
-                panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
-                if let Some(d) = details {
-                    panel = panel.child(
-                        div().mt_2().text_sm().text_color(rgb(Theme::text_muted())).child(d.clone()),
-                    );
+    fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let entity = cx.entity();
+        let engine_handle = self.engine.clone();
+        let cancel_entity = entity.clone();
+        let toggle_entity = entity.clone();
+        let show = self.show_details;
+        let has_details = matches!(self.status, Status::Failed { details: Some(_), .. });
+        crate::presentation::components::ui::run_status_panel(
+            &self.status,
+            "dec",
+            &i18n::tr("Creates an unprotected copy. The original file is never changed. Only decrypt files you are authorized to open.", "يُنشئ نسخة غير محمية. الأصل لا يتغير أبدًا. فكّ تشفير الملفات المصرح لك بفتحها فقط."),
+            &i18n::tr("Decrypting PDF…", "جارٍ فك التشفير…"),
+            Some(("decrypt-cancel".to_string(), Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+                if let Some(e) = engine_handle.lock().unwrap().as_ref() {
+                    crate::application::PdfEngine::request_cancel(&**e);
                 }
-                panel
-            }
-        };
-        panel
+                cancel_entity.update(cx, |_, cx| cx.notify());
+            }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)),
+            |report| {
+                (i18n::tr("Decryption complete", "اكتمل فك التشفير"), report.output.display().to_string(), Some(report.output.clone()), Vec::new())
+            },
+            show,
+            if has_details {
+                Some(Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+                    toggle_entity.update(cx, |v, cx| {
+                        v.show_details = !show;
+                        cx.notify();
+                    });
+                }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)
+            } else {
+                None
+            },
+        )
     }
 }
 
@@ -95,58 +115,87 @@ impl Render for DecryptView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         let browse_entity = cx.entity();
+        let clear_entity = cx.entity();
         let out_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
         let picked = self.picked.clone();
-        let picked_for_out = self.picked.clone();
+        let extra_files = self.extra_files.clone();
         let output = self.output.clone();
         let password_input = self.password_input.clone();
         let remove_restrictions = self.remove_restrictions;
         let rr_entity = cx.entity();
         let running = matches!(self.status, Status::Running);
+        let is_ar = i18n::is_ar();
 
         div()
             .flex()
             .flex_col()
             .gap_4()
-            
-                        .when(self.picked.is_none(), |col| {
-                col.child(drop_zone("dz-decrypt", crate::presentation::i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"), crate::presentation::i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"), {
-                    let e = entity.clone();
+            .when(self.picked.is_none(), |col| {
+                col.child(drop_zone(
+                    "dz-decrypt",
+                    i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"),
+                    i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"),
+                    {
+                        let e = entity.clone();
+                        move |_, _, cx| {
+                            if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                                e.update(cx, |v, cx| {
+                                    v.set_picked(p);
+                                    cx.notify();
+                                });
+                            }
+                        }
+                    },
+                ))
+            })
+            .when_some(self.picked.as_ref(), |c, path| {
+                c.child(picked_file_card(
+                    "dec-in",
+                    i18n::tr("Encrypted PDF file", "ملف PDF المشفر"),
+                    path,
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
-                            e.update(cx, |v, cx| { v.set_picked(p); cx.notify(); });
+                            browse_entity.update(cx, |v, cx| {
+                                v.set_picked(p);
+                                cx.notify();
+                            });
                         }
-                    }
-                }))
-            })
-            .when(self.picked.is_some(), |c| c.child(file_row(
-                &crate::presentation::i18n::tr("Encrypted PDF file", "ملف PDF المشفر"),
-                self.picked.as_ref(),
-                crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
-                move |_, _, cx| {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
-                        browse_entity.update(cx, |v, cx| {
-                            v.picked = Some(p);
+                    },
+                    move |_, _, cx| {
+                        clear_entity.update(cx, |v, cx| {
+                            v.picked = None;
+                            v.extra_files.clear();
                             v.status = Status::Idle;
                             cx.notify();
                         });
-                    }
-                },
-            )))
+                    },
+                ))
+            })
             .child(
-                Theme::panel()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-            .child(Self::label(&crate::presentation::i18n::tr("Password", "كلمة المرور")))
-            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(password_input.clone()))
-            .child(div().flex().flex_row().gap_3().items_center().child(Self::label(&crate::presentation::i18n::tr("Also remove restrictions from signed files", "إزالة قيود الملفات الموقعة أيضًا"))).child(button("decrypt-rr", if self.remove_restrictions { crate::presentation::i18n::tr("On", "مفعّل") } else { crate::presentation::i18n::tr("Off", "معطّل") }, self.remove_restrictions, move |_, _, cx| { rr_entity.update(cx, |v, cx| { v.remove_restrictions = !v.remove_restrictions; cx.notify(); }); })))
+                section_card(i18n::tr("Decryption Options", "خيارات فك التشفير"))
+                    .child(field_label(i18n::tr("Password", "كلمة المرور")))
+                    .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(password_input.clone()))
+                    .child(div().h(px(1.0)).w_full().bg(rgb(Theme::border())))
+                    .child(toggle_switch(
+                        "decrypt-rr",
+                        i18n::tr(
+                            "Also remove restrictions from signed files",
+                            "إزالة قيود الملفات الموقعة أيضًا",
+                        ),
+                        remove_restrictions,
+                        move |_, _, cx| {
+                            rr_entity.update(cx, |v, cx| {
+                                v.remove_restrictions = !v.remove_restrictions;
+                                cx.notify();
+                            });
+                        },
+                    )),
             )
             .child(file_row(
-                &crate::presentation::i18n::tr("Output file", "ملف الإخراج"),
+                i18n::tr("Output file", "ملف الإخراج"),
                 self.output.as_ref(),
-                &crate::presentation::i18n::tr("No output chosen", "لم يتم اختيار مخرج"),
+                i18n::tr("No output chosen", "لم يتم اختيار مخرج"),
                 {
                     let picked_for_name = picked.clone();
                     move |_, _, cx| {
@@ -165,54 +214,62 @@ impl Render for DecryptView {
                 },
             ))
             .child(
-                div().flex().flex_row().gap_3().items_center().child(
-                    button_with_icon(
-                        "decrypt-run",
-                        Icon::new(IconName::LockOpen),
-                        if running { crate::presentation::i18n::tr("Decrypting…", "جارٍ فك التشفير…") } else { crate::presentation::i18n::tr("Decrypt PDF", "فك تشفير PDF") },
-                        true,
-                        move |_, _, cx| {
-                            let password = password_input.read(cx).content().to_string();
-                            let mut fail = |msg: String| {
-                                entity.update(cx, |v, cx| {
-                                    v.status = Status::Failed { message: msg, details: None };
-                                    cx.notify();
-                                });
-                            };
-                            let Some(input) = picked.clone() else {
-                                fail(crate::presentation::i18n::tr("Choose an encrypted PDF file first.", "اختر ملف PDF مشفرًا أولًا.").into());
-                                return;
-                            };
-                            let Some(output) = output.clone() else {
-                                fail(crate::presentation::i18n::tr("Choose an output file first.", "اختر ملف إخراج أولًا.").into());
-                                return;
-                            };
-                            let Some(engine) = engine.clone() else {
-                                fail(AppError::QpdfNotFound.user_message());
-                                return;
-                            };
-                            if password.is_empty() {
-                                fail(crate::presentation::i18n::tr("Enter the file's password.", "اكتب كلمة مرور الملف.").into());
-                                return;
-                            }
+                rtl_row().gap_3().items_center().child(action_button(
+                    "decrypt-run",
+                    Icon::new(IconName::LockOpen),
+                    if running {
+                        i18n::tr("Decrypting…", "جارٍ فك التشفير…")
+                    } else {
+                        i18n::tr("Decrypt PDF", "فك تشفير PDF")
+                    },
+                    running,
+                    move |_, _, cx| {
+                        let password = password_input.read(cx).content().to_string();
+                        let mut fail = |msg: String| {
+                            entity.update(cx, |v, cx| {
+                                v.status = Status::Failed { message: msg, details: None };
+                                cx.notify();
+                            });
+                        };
+                        let Some(input) = picked.clone() else {
+                            fail(i18n::tr("Choose an encrypted PDF file first.", "اختر ملف PDF مشفرًا أولًا."));
+                            return;
+                        };
+                        let Some(output) = output.clone() else {
+                            fail(i18n::tr("Choose an output file first.", "اختر ملف إخراج أولًا."));
+                            return;
+                        };
+                        let Some(engine) = engine.clone() else {
+                            fail(i18n::shape_if_ar(&AppError::QpdfNotFound.user_message()));
+                            return;
+                        };
+                        if password.is_empty() {
+                            fail(i18n::tr("Enter the file's password.", "اكتب كلمة مرور الملف."));
+                            return;
+                        }
+                        crate::presentation::components::ui::save_last_options("decrypt", serde_json::json!({"remove_restrictions": remove_restrictions}));
+                        let all_files: Vec<PathBuf> = picked.iter().cloned().chain(extra_files.iter().cloned()).collect();
+                        if all_files.len() > 1 {
                             let work = cx.background_executor().spawn(async move {
-                                decrypt_pdf(engine.as_ref(), &input, &password, remove_restrictions, &output)
+                                crate::presentation::components::ui::run_batch("Decrypt PDF", &all_files, "decrypted", |input, output| {
+                                    decrypt_pdf(engine.as_ref(), input, &password, remove_restrictions, output).map(|_| ())
+                                })
                             });
                             let entity2 = entity.clone();
                             entity.update(cx, |v, cx| {
                                 v.status = Status::Running;
+                                v.show_details = false;
                                 v.task = Some(cx.spawn(async move |_, cx| {
-                                    let result = work.await;
+                                    let outcome = work.await;
                                     cx.update(|cx| {
                                         entity2.update(cx, |v, cx| {
-                                            v.status = match result {
-                                                Ok(report) => Status::Done(report),
-                                                Err(e) => Status::Failed {
-                                                    message: e.user_message(),
-                                                    details: e.details().map(str::to_owned),
-                                                },
-                                            };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            let (done, failed) = (outcome.done, outcome.failed);
+                                            v.status = Status::BatchDone { done, failed, first_error: outcome.first_error.clone() };
+                                            if failed == 0 {
+                                                crate::presentation::shell::toast(cx, i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true);
+                                            } else {
+                                                crate::presentation::shell::toast(cx, outcome.first_error.clone().unwrap_or_else(|| i18n::tr("Some files failed", "فشلت بعض الملفات")), false);
+                                            }
                                             v.task = None;
                                             cx.notify();
                                         });
@@ -220,10 +277,46 @@ impl Render for DecryptView {
                                 }));
                                 cx.notify();
                             });
-                        },
-                    ),
-                ),
+                            return;
+                        }
+                        let work = cx.background_executor().spawn(async move {
+                            decrypt_pdf(engine.as_ref(), &input, &password, remove_restrictions, &output)
+                        });
+                        let entity2 = entity.clone();
+                        entity.update(cx, |v, cx| {
+                            v.status = Status::Running;
+                            v.show_details = false;
+                            v.task = Some(cx.spawn(async move |_, cx| {
+                                let result = work.await;
+                                cx.update(|cx| {
+                                    entity2.update(cx, |v, cx| {
+                                        v.status = match result {
+                                            Ok(report) => Status::Done(report),
+                                            Err(e) => Status::Failed {
+                                                message: i18n::shape_if_ar(&e.user_message()),
+                                                details: e.details().map(str::to_owned),
+                                            },
+                                        };
+                                        match &v.status {
+                                            Status::Done(_) => { crate::presentation::components::ui::record_history_and_open("Decrypt PDF", v.picked.as_deref(), v.output.as_deref()); crate::presentation::shell::toast(cx, i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true) }
+                                            Status::Failed { message, .. } => { crate::presentation::components::ui::record_history("Decrypt PDF", v.picked.as_deref(), v.output.as_deref(), false); crate::presentation::shell::toast(cx, message.clone(), false) }
+                                            _ => {}
+                                        }
+                                        v.task = None;
+                                        cx.notify();
+                                    });
+                                });
+                            }));
+                            cx.notify();
+                        });
+                    },
+                )),
             )
-            .child(self.status_panel())
+            .when(!self.extra_files.is_empty(), |c| {
+            c.child(crate::presentation::components::ui::extra_file_rows(cx.entity(), &self.extra_files, "dec", |v: &mut DecryptView, i| {
+                v.extra_files.remove(i);
+            }))
+        })
+        .child(self.status_panel(cx))
     }
 }

@@ -17,5 +17,5 @@ Rules:
 
 - Presentation never builds QPDF arguments or touches `std::process`.
 - Passwords travel via `@argfile` / `--password-file` temp files — never argv, never logs (redacted via `infrastructure::logging::redact`).
-- GPUI pinned exact (`=0.3.0`); presentation isolated so upstream churn stays contained.
-- Files ≤ ~200 lines; split by responsibility.
+- GPUI Kit pinned exact (`gpui-kit = "=0.12.0"` in Cargo.toml); presentation isolated so upstream churn stays contained.
+- Aim for small, focused files split by responsibility (the shell and a few views exceed ~200 lines; split on next touch when practical).

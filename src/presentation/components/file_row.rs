@@ -8,6 +8,20 @@ use crate::presentation::components::button::{button_with_icon, icon_button};
 use crate::presentation::i18n;
 use crate::presentation::theme::Theme;
 
+/// Suggested output path next to `input`: `<stem>-<suffix>.pdf`.
+pub fn suggest_output(input: &Path, suffix: &str) -> PathBuf {
+    let stem = input
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "output".into());
+    let name = format!("{stem}-{suffix}.pdf");
+    match input.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.join(name),
+        _ => PathBuf::from(name),
+    }
+}
+
 /// Format byte count into human-readable units.
 pub fn format_bytes(bytes: u64) -> String {
     if bytes < 1024 {
@@ -124,7 +138,7 @@ pub fn picked_file_card(
                 false,
                 on_change,
             ))
-            .child(icon_button(format!("{id}-clear"), IconName::X, true, on_clear)),
+            .child(icon_button(format!("{id}-clear"), IconName::X, true, &i18n::tr("Clear", "مسح"), on_clear)),
         )
 }
 
@@ -193,4 +207,22 @@ pub fn file_row_id(
                 on_browse,
             )),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn suggest_output_sits_next_to_input_with_suffix() {
+        assert_eq!(
+            suggest_output(Path::new("docs/report.pdf"), "merged"),
+            PathBuf::from("docs/report-merged.pdf")
+        );
+        assert_eq!(
+            suggest_output(Path::new("a.b.pdf"), "rotated"),
+            PathBuf::from("a.b-rotated.pdf")
+        );
+        assert_eq!(suggest_output(Path::new("noext"), "x"), PathBuf::from("noext-x.pdf"));
+    }
 }

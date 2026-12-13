@@ -84,6 +84,111 @@ pub fn capabilities(json: &str) -> Option<String> {
     ))
 }
 
+/// Document-info keys shown by the Metadata tool, in display order.
+pub const INFO_KEYS: [&str; 8] = [
+    "Title", "Author", "Subject", "Keywords", "Creator", "Producer", "CreationDate", "ModDate",
+];
+
+fn decode_pdf_string(raw: &str) -> String {
+    if let Some(u) = raw.strip_prefix("u:") {
+        u.to_string()
+    } else if let Some(hex) = raw.strip_prefix("b:") {
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .filter_map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+            .collect();
+        if bytes.starts_with(&[0xFE, 0xFF]) {
+            let units: Vec<u16> = bytes[2..]
+                .chunks_exact(2)
+                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .collect();
+            String::from_utf16_lossy(&units)
+        } else {
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+    } else {
+        raw.to_string()
+    }
+}
+
+/// Existing `/Info` dictionary fields from v2 `--json` output, decoded.
+pub fn info_fields_from_json(json: &str) -> Vec<(String, String)> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    let Some(objs) = v.get("qpdf").and_then(|q| q.get(1)) else { return Vec::new() };
+    let Some(info_ref) = objs
+        .get("trailer")
+        .and_then(|t| t.get("value"))
+        .and_then(|t| t.get("/Info"))
+        .and_then(|x| x.as_str())
+    else {
+        return Vec::new();
+    };
+    let Some(dict) = objs.get(&format!("obj:{info_ref}")).and_then(|o| o.get("value")) else {
+        return Vec::new();
+    };
+    INFO_KEYS
+        .iter()
+        .filter_map(|k| {
+            dict.get(&format!("/{k}"))
+                .and_then(|x| x.as_str())
+                .map(|raw| (k.to_string(), decode_pdf_string(raw)))
+        })
+        .collect()
+}
+
+/// Build a minimal v2 update JSON applying `fields` to the `/Info`
+/// dictionary: empty value deletes the key, others are written `u:`-encoded.
+/// Creates a fresh info object (`maxobjectid + 1`) when the file has none.
+pub fn build_info_update_json(json: &str, fields: &[(String, String)]) -> AppResult<String> {
+    use serde_json::{json, Map, Value};
+    let v: Value = serde_json::from_str(json)
+        .map_err(|e| AppError::Other(format!("cannot parse QPDF JSON output: {e}")))?;
+    let header = v
+        .get("qpdf")
+        .and_then(|q| q.get(0))
+        .cloned()
+        .unwrap_or_else(|| json!({"jsonversion": 2, "pdfversion": "1.4"}));
+    let max_id = header.get("maxobjectid").and_then(|m| m.as_u64()).unwrap_or(0);
+    let objs = v.get("qpdf").and_then(|q| q.get(1)).cloned().unwrap_or(Value::Null);
+    let trailer = objs
+        .get("trailer")
+        .and_then(|t| t.get("value"))
+        .cloned()
+        .unwrap_or_else(|| Value::Object(Map::new()));
+    let existing_ref = trailer.get("/Info").and_then(|x| x.as_str()).map(str::to_string);
+    let mut dict: Map<String, Value> = match &existing_ref {
+        Some(r) => objs
+            .get(&format!("obj:{r}"))
+            .and_then(|o| o.get("value"))
+            .and_then(|x| x.as_object())
+            .cloned()
+            .unwrap_or_default(),
+        None => Map::new(),
+    };
+    for (key, value) in fields {
+        let pdf_key = format!("/{key}");
+        if value.is_empty() {
+            dict.remove(&pdf_key);
+        } else {
+            dict.insert(pdf_key, Value::String(format!("u:{value}")));
+        }
+    }
+    let info_ref = existing_ref.unwrap_or_else(|| format!("{} 0 R", max_id + 1));
+    let mut trailer = trailer.as_object().cloned().unwrap_or_default();
+    trailer.insert("/Info".to_string(), Value::String(info_ref.clone()));
+    let mut new_objs = Map::new();
+    new_objs.insert("trailer".to_string(), json!({"value": trailer}));
+    new_objs.insert(format!("obj:{info_ref}"), json!({"value": dict}));
+    let out = json!({
+        "version": 2,
+        "parameters": {"decodelevel": "generalized"},
+        "qpdf": [header, new_objs],
+    });
+    serde_json::to_string(&out).map_err(|e| AppError::Other(format!("cannot build update JSON: {e}")))
+}
+
 /// One embedded file from `--verbose --list-attachments` output.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachmentInfo {
@@ -145,6 +250,53 @@ mod tests {
             remove_restrictions: false,
         };
         assert!(matches!(map_result(&dec, out(2, "invalid password")), Err(AppError::IncorrectPassword)));
+    }
+
+    const INFO_JSON: &str = r#"{"version":2,"qpdf":[{"jsonversion":2,"pdfversion":"1.4","pushedinheritedpageresources":false,"calledgetallpages":true,"maxobjectid":6},{"obj:1 0 R":{"value":{"/Type":"/Catalog"}},"obj:2 0 R":{"value":{"/Title":"u:Old Title","/Author":"u:Ann","/CreationDate":"u:D:20200101000000Z"}},"trailer":{"value":{"/Info":"2 0 R","/Root":"1 0 R","/Size":7}}}]}"#;
+
+    const NO_INFO_JSON: &str = r#"{"version":2,"qpdf":[{"jsonversion":2,"pdfversion":"1.4","pushedinheritedpageresources":false,"calledgetallpages":true,"maxobjectid":6},{"obj:1 0 R":{"value":{"/Type":"/Catalog"}},"trailer":{"value":{"/Root":"1 0 R","/Size":7}}}]}"#;
+
+    #[test]
+    fn reads_existing_info_fields_decoded() {
+        assert_eq!(
+            info_fields_from_json(INFO_JSON),
+            vec![
+                ("Title".to_string(), "Old Title".to_string()),
+                ("Author".to_string(), "Ann".to_string()),
+                ("CreationDate".to_string(), "D:20200101000000Z".to_string()),
+            ]
+        );
+        assert!(info_fields_from_json(NO_INFO_JSON).is_empty());
+        let utf16 = r#"{"qpdf":[{"jsonversion":2,"maxobjectid":6},{"obj:2 0 R":{"value":{"/Title":"b:FEFF00480069"}},"trailer":{"value":{"/Info":"2 0 R"}}}]}"#;
+        assert_eq!(info_fields_from_json(utf16), vec![("Title".to_string(), "Hi".to_string())]);
+    }
+
+    #[test]
+    fn update_json_merges_deletes_and_encodes_unicode() {
+        let upd = build_info_update_json(
+            INFO_JSON,
+            &[
+                ("Title".to_string(), "New".to_string()),
+                ("Author".to_string(), String::new()),
+                ("Subject".to_string(), "Sub".to_string()),
+            ],
+        )
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&upd).unwrap();
+        let info = &v["qpdf"][1]["obj:2 0 R"]["value"];
+        assert_eq!(info["/Title"], "u:New");
+        assert_eq!(info["/Subject"], "u:Sub");
+        assert!(info.get("/Author").is_none(), "empty value deletes the key");
+        assert_eq!(info["/CreationDate"], "u:D:20200101000000Z", "untouched keys preserved");
+        assert_eq!(v["qpdf"][1]["trailer"]["value"]["/Info"], "2 0 R");
+    }
+
+    #[test]
+    fn update_json_creates_info_object_when_absent() {
+        let upd = build_info_update_json(NO_INFO_JSON, &[("Title".to_string(), "Made".to_string())]).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&upd).unwrap();
+        assert_eq!(v["qpdf"][1]["trailer"]["value"]["/Info"], "7 0 R");
+        assert_eq!(v["qpdf"][1]["obj:7 0 R"]["value"]["/Title"], "u:Made");
     }
 
     #[test]

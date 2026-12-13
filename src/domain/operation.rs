@@ -21,6 +21,8 @@ pub enum Operation {
     CopyAttachments { input: PathBuf, source: PathBuf, prefix: Option<String>, output: PathBuf },
     Inspect { input: PathBuf, password: Option<String>, kind: InspectKind },
     Qdf { input: PathBuf, password: Option<String>, output: PathBuf },
+    UpdateInfo { input: PathBuf, output: PathBuf, fields: Vec<(String, String)> },
+    SetPageLabels { input: PathBuf, output: PathBuf, specs: Vec<String> },
     Decrypt { input: PathBuf, output: PathBuf, password: String, remove_restrictions: bool },
     Optimize { input: PathBuf, output: PathBuf, linearize: bool, object_streams: ObjectStreams, recompress_flate: bool, compression_level: Option<u8>, optimize_images: bool, jpeg_quality: Option<u8> },
 }
@@ -50,6 +52,92 @@ pub struct Permissions {
     pub cleartext_metadata: bool,
 }
 
+impl Permissions {
+    /// Everything allowed.
+    pub fn preset_full() -> Self {
+        Self {
+            print: PrintLevel::Full,
+            extract: true,
+            modify: ModifyLevel::All,
+            annotate: true,
+            form: true,
+            accessibility: true,
+            assemble: true,
+            modify_other: true,
+            cleartext_metadata: false,
+        }
+    }
+
+    /// Read/print/fill-forms only; no editing or assembly.
+    pub fn preset_restrict_editing() -> Self {
+        Self {
+            print: PrintLevel::Full,
+            extract: true,
+            modify: ModifyLevel::None,
+            annotate: false,
+            form: true,
+            accessibility: true,
+            assemble: false,
+            modify_other: false,
+            cleartext_metadata: false,
+        }
+    }
+
+    /// Low-quality print only; no copying or editing (accessibility stays on).
+    pub fn preset_restrict_copy() -> Self {
+        Self {
+            print: PrintLevel::Low,
+            extract: false,
+            modify: ModifyLevel::None,
+            annotate: false,
+            form: false,
+            accessibility: true,
+            assemble: false,
+            modify_other: false,
+            cleartext_metadata: false,
+        }
+    }
+}
+
+/// Named optimize strategies (the numeric level/quality text fields are
+/// user-controlled and intentionally not part of a preset).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptimizeSettings {
+    pub linearize: bool,
+    pub object_streams: ObjectStreams,
+    pub recompress_flate: bool,
+    pub optimize_images: bool,
+}
+
+impl OptimizeSettings {
+    pub fn balanced() -> Self {
+        Self {
+            linearize: true,
+            object_streams: ObjectStreams::Generate,
+            recompress_flate: false,
+            optimize_images: false,
+        }
+    }
+
+    pub fn smaller() -> Self {
+        Self {
+            linearize: true,
+            object_streams: ObjectStreams::Generate,
+            recompress_flate: true,
+            optimize_images: true,
+        }
+    }
+
+    pub fn structure_only() -> Self {
+        Self {
+            linearize: false,
+            object_streams: ObjectStreams::Preserve,
+            recompress_flate: false,
+            optimize_images: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrintLevel { None, Low, Full }
 
@@ -58,6 +146,47 @@ pub enum ModifyLevel { None, Assembly, Form, Annotate, All }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ObjectStreams { Preserve, Disable, Generate }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_presets_match_their_names() {
+        let full = Permissions::preset_full();
+        assert_eq!(full.print, PrintLevel::Full);
+        assert_eq!(full.modify, ModifyLevel::All);
+        assert!(full.extract && full.annotate && full.assemble && full.modify_other);
+
+        let editing = Permissions::preset_restrict_editing();
+        assert_eq!(editing.modify, ModifyLevel::None);
+        assert!(!editing.annotate && !editing.assemble && !editing.modify_other);
+        assert!(editing.extract && editing.form);
+        assert_eq!(editing.print, PrintLevel::Full);
+
+        let copy = Permissions::preset_restrict_copy();
+        assert_eq!(copy.print, PrintLevel::Low);
+        assert!(!copy.extract && !copy.form && !copy.annotate);
+        assert_eq!(copy.modify, ModifyLevel::None);
+        assert!(copy.accessibility, "screen-reader extraction stays on");
+    }
+
+    #[test]
+    fn optimize_presets_match_their_names() {
+        let balanced = OptimizeSettings::balanced();
+        assert!(balanced.linearize);
+        assert_eq!(balanced.object_streams, ObjectStreams::Generate);
+        assert!(!balanced.recompress_flate && !balanced.optimize_images);
+
+        let smaller = OptimizeSettings::smaller();
+        assert!(smaller.linearize && smaller.recompress_flate && smaller.optimize_images);
+
+        let structure = OptimizeSettings::structure_only();
+        assert!(!structure.linearize);
+        assert_eq!(structure.object_streams, ObjectStreams::Preserve);
+        assert!(!structure.recompress_flate && !structure.optimize_images);
+    }
+}
 
 impl Operation {
     /// The password that must never appear in argv/logs, if this op has one.

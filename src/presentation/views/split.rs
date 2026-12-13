@@ -1,17 +1,19 @@
 use std::path::PathBuf;
 
-use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::{div, prelude::*, px, Context, Entity, Render, Task, Window};
 
 use crate::application::{split_pdf, EngineHandle, SplitReport};
 use crate::domain::error::AppError;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
-
-use crate::presentation::components::button::{button, button_with_icon};
+use crate::presentation::components::button::{action_button, segmented_group, segmented_option};
 use crate::presentation::components::drop_zone::drop_zone;
-use crate::presentation::components::file_row::file_row;
+use crate::presentation::components::file_row::{file_row_id, picked_file_card};
 use crate::presentation::components::text_input::TextInput;
-use crate::presentation::theme::Theme;
+use crate::presentation::components::ui::{
+    field_label, rtl_row, section_card,
+};
+use crate::presentation::i18n;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -19,89 +21,108 @@ enum Mode {
     Grouped,
 }
 
-enum Status {
-    Idle,
-    Running,
-    Done(SplitReport),
-    Failed { message: String, details: Option<String> },
-}
+type Status = crate::presentation::components::ui::RunState<SplitReport>;
 
 /// Split PDF tool: input, mode, output folder + naming template, async split.
 pub struct SplitView {
     engine: EngineHandle,
     picked: Option<PathBuf>,
+    extra_files: Vec<PathBuf>,
     output_dir: Option<PathBuf>,
     mode: Mode,
     per_file_input: Entity<TextInput>,
     template_input: Entity<TextInput>,
     status: Status,
+    show_details: bool,
     task: Option<Task<()>>,
 }
 
 impl SplitView {
     pub fn new(cx: &mut Context<Self>, engine: EngineHandle) -> Self {
+        let saved = crate::presentation::components::ui::last_options("split");
+        let get = |k: &str| saved.as_ref().and_then(|v| v.get(k));
+        let mode = if get("mode").and_then(|v| v.as_str()) == Some("grouped") {
+            Mode::Grouped
+        } else {
+            Mode::EachPage
+        };
+        let per_init = get("per_file").and_then(|v| v.as_str()).unwrap_or("1").to_string();
+        let tmpl_init = get("template").and_then(|v| v.as_str()).unwrap_or("page-%d.pdf").to_string();
         Self {
             engine,
             picked: None,
+            extra_files: Vec::new(),
             output_dir: None,
-            mode: Mode::EachPage,
-            per_file_input: cx.new(|cx| TextInput::new_with(cx, "1", false, "1")),
-            template_input: cx.new(|cx| TextInput::new_with(cx, "page-%d.pdf", false, "page-%d.pdf")),
+            mode,
+            per_file_input: cx.new(|cx| TextInput::new_with(cx, "1", false, &per_init)),
+            template_input: cx.new(|cx| TextInput::new_with(cx, "page-%d.pdf", false, &tmpl_init)),
             status: Status::Idle,
+            show_details: false,
             task: None,
         }
     }
 
     pub fn set_picked(&mut self, path: PathBuf) {
-        self.picked = Some(path);
+        self.add_files(vec![path]);
+    }
+
+    pub fn add_files(&mut self, files: Vec<PathBuf>) {
+        for path in files {
+            if self.picked.is_none() {
+                crate::presentation::components::ui::record_recent(&path);
+                if self.output_dir.is_none() {
+                    self.output_dir = path.parent().map(|p| p.to_path_buf());
+                }
+                self.picked = Some(path);
+            } else if self.picked.as_deref() != Some(path.as_path()) && !self.extra_files.contains(&path) {
+                crate::presentation::components::ui::record_recent(&path);
+                self.extra_files.push(path);
+            }
+        }
         self.status = Status::Idle;
     }
 
-    fn label(text: &str) -> gpui_kit::Div {
-        div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
-    }
-
-    fn status_panel(&self) -> gpui_kit::Div {
-        let mut panel = Theme::panel();
-        panel = match &self.status {
-            Status::Idle => panel.child(
-                div().text_color(rgb(Theme::text_muted()))
-                    .child(crate::presentation::i18n::tr("Choose a PDF, an output folder, then click Split.", "اختر PDF ومجلد إخراج ثم اضغط تقسيم.")),
-            ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Splitting…", "جارٍ التقسيم…"))),
-            Status::Done(report) => {
-                let pages = report.input_pages.map(|n| format!(" ({n} pages)")).unwrap_or_default();
-                panel = panel
-                    .child(div().text_color(rgb(0x46a758)).child(format!("Split complete{}", pages)))
-                    .child(
-                        div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
-                            .child(format!("{} file(s) created", report.files.len())),
-                    );
-                for f in report.files.iter().take(10) {
-                    panel = panel.child(
-                        div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
-                            .child(f.file_name().unwrap_or_default().to_string_lossy().into_owned()),
-                    );
+    fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let reveal_dir = self.output_dir.clone();
+        let entity = cx.entity();
+        let engine_handle = self.engine.clone();
+        let cancel_entity = entity.clone();
+        let toggle_entity = entity.clone();
+        let show = self.show_details;
+        let has_details = matches!(self.status, Status::Failed { details: Some(_), .. });
+        crate::presentation::components::ui::run_status_panel(
+            &self.status,
+            "split",
+            &i18n::tr("Choose a PDF and an output folder, then click Split.", "اختر ملف PDF ومجلد إخراج ثم اضغط تقسيم."),
+            &i18n::tr("Splitting PDF…", "جارٍ تقسيم PDF…"),
+            Some(("split-cancel".to_string(), Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+                if let Some(e) = engine_handle.lock().unwrap().as_ref() {
+                    crate::application::PdfEngine::request_cancel(&**e);
                 }
+                cancel_entity.update(cx, |_, cx| cx.notify());
+            }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)),
+            |report| {
+                let pages = report.input_pages.map(|n| format!(" ({n} {})", i18n::tr("pages", "صفحات"))).unwrap_or_default();
+                let title = i18n::shape_if_ar(&format!("{}{}", i18n::tr("Split complete", "اكتمل التقسيم"), pages));
+                let sub = i18n::shape_if_ar(&format!("{} {}", report.files.len(), if i18n::is_ar() { "ملفات تم إنشاؤها" } else { "file(s) created" }));
+                let mut extra: Vec<String> = report.files.iter().take(10).map(|f| f.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
                 if report.files.len() > 10 {
-                    panel = panel.child(
-                        div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
-                            .child(format!("…and {} more", report.files.len() - 10)),
-                    );
+                    extra.push(i18n::shape_if_ar(&format!("… {} {}", i18n::tr("and more:", "والمزيد:"), report.files.len() - 10)));
                 }
-                panel
-            }
-            Status::Failed { message, details } => {
-                panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
-                if let Some(d) = details {
-                    panel = panel.child(
-                        div().mt_2().text_sm().text_color(rgb(Theme::text_muted())).child(d.clone()),
-                    );
-                }
-                panel
-            }
-        };
-        panel
+                (title, sub, reveal_dir.clone(), extra)
+            },
+            show,
+            if has_details {
+                Some(Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+                    toggle_entity.update(cx, |v, cx| {
+                        v.show_details = !show;
+                        cx.notify();
+                    });
+                }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)
+            } else {
+                None
+            },
+        )
     }
 }
 
@@ -109,161 +130,214 @@ impl Render for SplitView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         let browse_entity = cx.entity();
+        let clear_entity = cx.entity();
         let dir_entity = cx.entity();
         let mode_each = cx.entity();
         let mode_grouped = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
         let picked = self.picked.clone();
+        let extra_files = self.extra_files.clone();
         let output_dir = self.output_dir.clone();
         let per_file_input = self.per_file_input.clone();
         let template_input = self.template_input.clone();
         let mode = self.mode;
         let running = matches!(self.status, Status::Running);
+        let is_ar = i18n::is_ar();
 
-        let mut root = div()
+        let mut options = section_card(i18n::tr("Split Options", "خيارات التقسيم"))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .when(is_ar, |d| d.items_end())
+                    .child(field_label(i18n::tr("Split mode", "وضع التقسيم")))
+                    .child(
+                        segmented_group()
+                            .child(segmented_option(
+                                "split-mode-each",
+                                i18n::tr("Every page", "كل صفحة"),
+                                mode == Mode::EachPage,
+                                move |_, _, cx| {
+                                    mode_each.update(cx, |v, cx| {
+                                        v.mode = Mode::EachPage;
+                                        cx.notify();
+                                    });
+                                },
+                            ))
+                            .child(segmented_option(
+                                "split-mode-grouped",
+                                i18n::tr("Grouped pages", "صفحات مجمعة"),
+                                mode == Mode::Grouped,
+                                move |_, _, cx| {
+                                    mode_grouped.update(cx, |v, cx| {
+                                        v.mode = Mode::Grouped;
+                                        cx.notify();
+                                    });
+                                },
+                            )),
+                    ),
+            );
+
+        if mode == Mode::Grouped {
+            options = options
+                .child(field_label(i18n::tr("Pages per file", "صفحات لكل ملف")))
+                .child(div().w(px(180.0)).when(is_ar, |d| d.ml_auto()).child(per_file_input.clone()));
+        }
+
+        options = options
+            .child(field_label(i18n::tr(
+                "File name pattern (%d = page number)",
+                "نمط اسم الملف (%d = رقم الصفحة)",
+            )))
+            .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(template_input.clone()));
+
+        div()
             .flex()
             .flex_col()
             .gap_4()
-            
-                        .when(self.picked.is_none(), |col| {
-                col.child(drop_zone("dz-split", crate::presentation::i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"), crate::presentation::i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"), {
-                    let e = browse_entity.clone();
+            .when(self.picked.is_none(), |col| {
+                col.child(drop_zone(
+                    "dz-split",
+                    i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"),
+                    i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"),
+                    {
+                        let e = browse_entity.clone();
+                        move |_, _, cx| {
+                            if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                                e.update(cx, |v, cx| {
+                                    v.set_picked(p);
+                                    cx.notify();
+                                });
+                            }
+                        }
+                    },
+                ))
+            })
+            .when_some(self.picked.as_ref(), |c, path| {
+                c.child(picked_file_card(
+                    "split-in",
+                    i18n::tr("Input PDF", "ملف PDF المدخل"),
+                    path,
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
-                            e.update(cx, |v, cx| { v.set_picked(p); cx.notify(); });
+                            browse_entity.update(cx, |v, cx| {
+                                v.set_picked(p);
+                                cx.notify();
+                            });
                         }
-                    }
-                }))
-            })
-            .when(self.picked.is_some(), |c| c.child(file_row(
-                &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
-                self.picked.as_ref(),
-                crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
-                move |_, _, cx| {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
-                        browse_entity.update(cx, |v, cx| {
-                            v.picked = Some(p);
+                    },
+                    move |_, _, cx| {
+                        clear_entity.update(cx, |v, cx| {
+                            v.picked = None;
+                            v.extra_files.clear();
                             v.status = Status::Idle;
+                            cx.notify();
+                        });
+                    },
+                ))
+            })
+            .child(options)
+            .child(file_row_id(
+                "split-outdir",
+                i18n::tr("Output folder", "مجلد الإخراج"),
+                self.output_dir.as_ref(),
+                i18n::tr("No folder chosen", "لم يتم اختيار مجلد"),
+                move |_, _, cx| {
+                    if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                        dir_entity.update(cx, |v, cx| {
+                            v.output_dir = Some(p);
                             cx.notify();
                         });
                     }
                 },
-            )))
-            .child(Self::label(&crate::presentation::i18n::tr("Split mode", "وضع التقسيم")))
+            ))
             .child(
-                div().flex().flex_row().gap_3()
-                    .child(button(
-                        "split-mode-each",
-                        crate::presentation::i18n::tr("Every page", "كل صفحة"),
-                        mode == Mode::EachPage,
-                        move |_, _, cx| {
-                            mode_each.update(cx, |v, cx| {
-                                v.mode = Mode::EachPage;
+                rtl_row().gap_3().items_center().child(action_button(
+                    "split-run",
+                    Icon::new(IconName::Split),
+                    if running {
+                        i18n::tr("Splitting…", "جارٍ التقسيم…")
+                    } else {
+                        i18n::tr("Split PDF", "تقسيم PDF")
+                    },
+                    running,
+                    move |_, _, cx| {
+                        let per_file_text = per_file_input.read(cx).content().trim().to_string();
+                        let template_text = template_input.read(cx).content().trim().to_string();
+                        let mut fail = |msg: String| {
+                            entity.update(cx, |v, cx| {
+                                v.status = Status::Failed { message: msg, details: None };
                                 cx.notify();
                             });
-                        },
-                    ))
-                    .child(button(
-                        "split-mode-grouped",
-                        crate::presentation::i18n::tr("Grouped pages", "صفحات مجمعة"),
-                        mode == Mode::Grouped,
-                        move |_, _, cx| {
-                            mode_grouped.update(cx, |v, cx| {
-                                v.mode = Mode::Grouped;
-                                cx.notify();
-                            });
-                        },
-                    )),
-            );
-
-        if mode == Mode::Grouped {
-            root = root
-                .child(Self::label(&crate::presentation::i18n::tr("Pages per file", "صفحات لكل ملف")))
-                .child(div().max_w(px(160.0)).child(per_file_input.clone()));
-        }
-
-        root = root
-            .child(Self::label(&crate::presentation::i18n::tr("Output folder", "مجلد الإخراج")))
-            .child(
-                div().flex().flex_row().gap_3().items_center()
-                    .child(button("split-outdir", "Choose Folder…", false, move |_, _, cx| {
-                        if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                            dir_entity.update(cx, |v, cx| {
-                                v.output_dir = Some(p);
-                                cx.notify();
-                            });
+                        };
+                        let Some(input) = picked.clone() else {
+                            fail(i18n::tr("Choose a PDF file first.", "اختر ملف PDF أولًا."));
+                            return;
+                        };
+                        let Some(dir) = output_dir.clone() else {
+                            fail(i18n::tr("Choose an output folder first.", "اختر مجلد إخراج أولًا."));
+                            return;
+                        };
+                        let Some(engine) = engine.clone() else {
+                            fail(i18n::shape_if_ar(&AppError::QpdfNotFound.user_message()));
+                            return;
+                        };
+                        let per_file = match mode {
+                            Mode::EachPage => 1,
+                            Mode::Grouped => match per_file_text.parse::<u32>() {
+                                Ok(n) if n >= 1 => n,
+                                _ => {
+                                    fail(i18n::tr("Pages per file must be a whole number of at least 1.", "عدد الصفحات لكل ملف يجب أن يكون 1 على الأقل."));
+                                    return;
+                                }
+                            },
+                        };
+                        if template_text.is_empty() {
+                            fail(i18n::tr("Enter a file name pattern such as page-%d.pdf.", "اكتب نمط اسم مثل page-%d.pdf."));
+                            return;
                         }
-                    }))
-                    .child(
-                        div().text_color(rgb(Theme::text_muted()))
-                            .child(output_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| crate::presentation::i18n::tr("No folder chosen", "لم يتم اختيار مجلد").into())),
-                    ),
-            )
-            .child(Self::label(&crate::presentation::i18n::tr("File name pattern (%d = page number)", "نمط اسم الملف (%d = رقم الصفحة)")))
-            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(template_input.clone()))
-            .child(
-                div().flex().flex_row().gap_3().items_center().child(
-                    button_with_icon(
-                        "split-run",
-                        Icon::new(IconName::Split),
-                        if running { crate::presentation::i18n::tr("Splitting…", "جارٍ التقسيم…") } else { crate::presentation::i18n::tr("Split PDF", "تقسيم PDF") },
-                        true,
-                        move |_, _, cx| {
-                            let per_file_text = per_file_input.read(cx).content().trim().to_string();
-                            let template_text = template_input.read(cx).content().trim().to_string();
-                            let mut fail = |msg: String| {
-                                entity.update(cx, |v, cx| {
-                                    v.status = Status::Failed { message: msg, details: None };
-                                    cx.notify();
-                                });
-                            };
-                            let Some(input) = picked.clone() else {
-                                fail(crate::presentation::i18n::tr("Choose a PDF file first.", "اختر ملف PDF أولًا.").into());
-                                return;
-                            };
-                            let Some(dir) = output_dir.clone() else {
-                                fail("Choose an output folder first.".into());
-                                return;
-                            };
-                            let Some(engine) = engine.clone() else {
-                                fail(AppError::QpdfNotFound.user_message());
-                                return;
-                            };
-                            let per_file = match mode {
-                                Mode::EachPage => 1,
-                                Mode::Grouped => {
-                                    match per_file_text.parse::<u32>() {
-                                        Ok(n) if n >= 1 => n,
-                                        _ => {
-                                            fail(crate::presentation::i18n::tr("Pages per file must be a whole number of at least 1.", "عدد الصفحات لكل ملف يجب أن يكون 1 على الأقل.").into());
-                                            return;
+                        crate::presentation::components::ui::save_last_options("split", serde_json::json!({"mode": if mode == Mode::Grouped { "grouped" } else { "each" }, "per_file": per_file_text, "template": template_text}));
+                        let all_files: Vec<PathBuf> = picked.iter().cloned().chain(extra_files.iter().cloned()).collect();
+                        if all_files.len() > 1 {
+                            let work = cx.background_executor().spawn(async move {
+                                let mut outcome = crate::presentation::components::ui::BatchOutcome::default();
+                                for input in &all_files {
+                                    match split_pdf(engine.as_ref(), input, &dir, per_file, &template_text) {
+                                        Ok(_) => {
+                                            outcome.done += 1;
+                                            crate::presentation::components::ui::record_history("Split PDF", Some(input), Some(&dir), true);
+                                        }
+                                        Err(e) => {
+                                            outcome.failed += 1;
+                                            if outcome.first_error.is_none() {
+                                                outcome.first_error = Some(i18n::shape_if_ar(&e.user_message()));
+                                            }
+                                            crate::presentation::components::ui::record_history("Split PDF", Some(input), Some(&dir), false);
+                                            if matches!(e, crate::domain::error::AppError::Cancelled) {
+                                                outcome.cancelled = true;
+                                                break;
+                                            }
                                         }
                                     }
                                 }
-                            };
-                            let template = template_text;
-                            if template.is_empty() {
-                                fail(crate::presentation::i18n::tr("Enter a file name pattern such as page-%d.pdf.", "اكتب نمط اسم مثل page-%d.pdf.").into());
-                                return;
-                            }
-                            let work = cx.background_executor().spawn(async move {
-                                split_pdf(engine.as_ref(), &input, &dir, per_file, &template)
+                                outcome
                             });
                             let entity2 = entity.clone();
                             entity.update(cx, |v, cx| {
                                 v.status = Status::Running;
+                                v.show_details = false;
                                 v.task = Some(cx.spawn(async move |_, cx| {
-                                    let result = work.await;
+                                    let outcome = work.await;
                                     cx.update(|cx| {
                                         entity2.update(cx, |v, cx| {
-                                            v.status = match result {
-                                                Ok(report) => Status::Done(report),
-                                                Err(e) => Status::Failed {
-                                                    message: e.user_message(),
-                                                    details: e.details().map(str::to_owned),
-                                                },
-                                            };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            let (done, failed) = (outcome.done, outcome.failed);
+                                            v.status = Status::BatchDone { done, failed, first_error: outcome.first_error.clone() };
+                                            if failed == 0 {
+                                                crate::presentation::shell::toast(cx, i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true);
+                                            } else {
+                                                crate::presentation::shell::toast(cx, outcome.first_error.clone().unwrap_or_else(|| i18n::tr("Some files failed", "فشلت بعض الملفات")), false);
+                                            }
                                             v.task = None;
                                             cx.notify();
                                         });
@@ -271,12 +345,46 @@ impl Render for SplitView {
                                 }));
                                 cx.notify();
                             });
-                        },
-                    ),
-                ),
+                            return;
+                        }
+                        let work = cx.background_executor().spawn(async move {
+                            split_pdf(engine.as_ref(), &input, &dir, per_file, &template_text)
+                        });
+                        let entity2 = entity.clone();
+                        entity.update(cx, |v, cx| {
+                            v.status = Status::Running;
+                            v.show_details = false;
+                            v.task = Some(cx.spawn(async move |_, cx| {
+                                let result = work.await;
+                                cx.update(|cx| {
+                                    entity2.update(cx, |v, cx| {
+                                        v.status = match result {
+                                            Ok(report) => Status::Done(report),
+                                            Err(e) => Status::Failed {
+                                                message: i18n::shape_if_ar(&e.user_message()),
+                                                details: e.details().map(str::to_owned),
+                                            },
+                                        };
+                                        match &v.status {
+                                            Status::Done(_) => { crate::presentation::components::ui::record_history_and_open("Split PDF", v.picked.as_deref(), v.output_dir.as_deref()); crate::presentation::shell::toast(cx, i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true) }
+                                            Status::Failed { message, .. } => { crate::presentation::components::ui::record_history("Split PDF", v.picked.as_deref(), v.output_dir.as_deref(), false); crate::presentation::shell::toast(cx, message.clone(), false) }
+                                            _ => {}
+                                        }
+                                        v.task = None;
+                                        cx.notify();
+                                    });
+                                });
+                            }));
+                            cx.notify();
+                        });
+                    },
+                )),
             )
-            .child(self.status_panel());
-
-        root
+            .when(!self.extra_files.is_empty(), |c| {
+                c.child(crate::presentation::components::ui::extra_file_rows(cx.entity(), &self.extra_files, "split", |v: &mut SplitView, i| {
+                    v.extra_files.remove(i);
+                }))
+            })
+            .child(self.status_panel(cx))
     }
 }

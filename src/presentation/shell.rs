@@ -1,18 +1,18 @@
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::{
     div, prelude::*, px, rgb, rgba, AnimationExt, Context, Entity, ExternalPaths, FontWeight,
-    InteractiveElement, MouseButton, Point, Render, ScrollHandle, Window,
+    InteractiveElement, Point, Render, ScrollHandle, Window,
 };
 
 use crate::application::{engine_handle, EngineHandle, PdfEngine};
 use crate::infrastructure::config;
 use crate::infrastructure::qpdf::{QpdfEngine, StdRunner};
-use crate::presentation::components::drop::pdf_paths;
+use crate::presentation::components::drop::{files_for_tool, is_batch_tool, pdf_paths};
 use crate::presentation::components::text_input::TextInput;
 use crate::presentation::components::ui::rtl_row;
 use crate::presentation::i18n;
@@ -21,63 +21,64 @@ use crate::presentation::state::Tool;
 use crate::presentation::theme::{AccentPreset, Theme};
 use crate::presentation::views::{
     AttachmentsView, DecryptView, EncryptView, ExtractView, InfoView, InspectView, MergeView,
-    OptimizeView, OrganizeView, OverlayView, RotateView, SettingsView, SplitView, ValidateView,
+    MetadataView, OptimizeView, OrganizeView, OverlayView, RenderView, RotateView, SettingsView,
+    SplitView, ValidateView,
 };
 
 gpui_kit::actions!(
     shell_nav,
     [
         NextTool, PrevTool, Tool1, Tool2, Tool3, Tool4, Tool5, Tool6, Tool7, Tool8, Tool9,
-        TogglePalette, ClosePalette, PaletteEnter
+        TogglePalette, ClosePalette, PaletteEnter, PaletteUp, PaletteDown, FocusNext, FocusPrev
     ]
 );
 
-/// One transient toast notification (bottom corner, auto-dismissed).
-#[derive(Clone)]
-struct Toast {
-    message: String,
-    success: bool,
-    at: Instant,
-}
+mod overlays;
+mod toasts;
 
-static TOASTS: Mutex<VecDeque<Toast>> = Mutex::new(VecDeque::new());
+pub use toasts::toast;
+use toasts::drain_toasts;
 
-/// Queue a toast (called by views on operation completion).
-pub fn toast(message: impl Into<String>, success: bool) {
-    let mut q = TOASTS.lock().unwrap();
-    q.push_back(Toast {
-        message: message.into(),
-        success,
-        at: Instant::now(),
-    });
-    while q.len() > 3 {
-        q.pop_front();
+
+/// Whether the effective accent preset is the Windows system accent.
+/// Only then is the `reg query` spawn in `Theme::detect_system_accent` worth paying for.
+fn wants_system_accent(settings: &config::Settings) -> bool {
+    match settings.accent_preset.as_deref() {
+        Some(preset) => preset == "system",
+        None => settings.accent_system.unwrap_or(false),
     }
 }
 
-fn drain_toasts() -> Vec<(String, bool)> {
-    let mut q = TOASTS.lock().unwrap();
-    let now = Instant::now();
-    while q
-        .front()
-        .is_some_and(|t| now.duration_since(t.at) > Duration::from_secs(5))
-    {
-        q.pop_front();
+/// Adopt the background startup probe result without clobbering an engine the
+/// user already applied in Settings. Returns true when still missing
+/// (caller shows the "QPDF not found" toast).
+fn adopt_engine(
+    current: &mut Option<Arc<dyn PdfEngine>>,
+    found: Option<Arc<dyn PdfEngine>>,
+) -> bool {
+    if current.is_none() {
+        *current = found;
     }
-    q.iter().map(|t| (t.message.clone(), t.success)).collect()
+    current.is_none()
 }
 
 /// Root view: custom titlebar + sidebar navigation + scrollable workspace.
 pub struct ShellView {
     tool: Tool,
     engine: EngineHandle,
+    /// False while the background QPDF probe is still running.
+    engine_checked: bool,
     focus_handle: gpui_kit::FocusHandle,
     scroll_handle: ScrollHandle,
     sidebar_scroll: ScrollHandle,
     sidebar_collapsed: bool,
     show_palette: bool,
+    palette_selected: usize,
+    pending_drop: Option<Vec<PathBuf>>,
     palette_input: Entity<TextInput>,
     pub(crate) saved_bounds: Option<gpui_kit::Bounds<gpui_kit::Pixels>>,
+    last_saved_bounds: Option<gpui_kit::Bounds<gpui_kit::Pixels>>,
+    last_bounds_save: Instant,
     info_view: Entity<InfoView>,
     validate_view: Entity<ValidateView>,
     merge_view: Entity<MergeView>,
@@ -91,21 +92,32 @@ pub struct ShellView {
     attachments_view: Entity<AttachmentsView>,
     overlay_view: Entity<OverlayView>,
     inspect_view: Entity<InspectView>,
+    metadata_view: Entity<MetadataView>,
+    render_view: Entity<RenderView>,
     settings_view: Entity<SettingsView>,
 }
 
 impl ShellView {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        Self::new_with_files(cx, Vec::new())
+    }
+
+    pub fn new_with_files(cx: &mut Context<Self>, initial_files: Vec<PathBuf>) -> Self {
         let settings = config::load();
-        i18n::set_lang(if settings.lang.as_deref() == Some("ar") {
-            i18n::Lang::Ar
-        } else {
-            i18n::Lang::En
-        });
-        Theme::set_dark(settings.theme.as_deref() != Some("light"));
+        // Arabic temporarily disabled until its UI is reworked; ignore any saved "ar".
+        i18n::set_lang(i18n::Lang::En);
+        let dark = match settings.theme.as_deref() {
+            Some("light") => false,
+            Some("system") => Theme::detect_system_dark().unwrap_or(true),
+            _ => true,
+        };
+        Theme::set_dark(dark);
+        Theme::set_reduce_motion(settings.reduce_motion);
         #[cfg(windows)]
-        if let Some(c) = Theme::detect_system_accent() {
-            Theme::set_system_accent(Some(c));
+        if wants_system_accent(&settings) {
+            if let Some(c) = Theme::detect_system_accent() {
+                Theme::set_system_accent(Some(c));
+            }
         }
         if let Some(preset) = settings.accent_preset.as_deref() {
             Theme::set_accent_preset(AccentPreset::from_key(preset));
@@ -113,48 +125,71 @@ impl ShellView {
             Theme::set_follow_system_accent(settings.accent_system.unwrap_or(false));
         }
 
-        let engine: Option<Arc<dyn PdfEngine>> =
-            QpdfEngine::new(settings.qpdf_path.as_deref(), Arc::new(StdRunner))
-                .ok()
-                .map(|e| Arc::new(e) as _);
-        let handle = engine_handle(engine);
+        // Probe QPDF off the UI thread: the OS window is already shown by the
+        // time ShellView::new runs, so a synchronous `qpdf --version` here
+        // would leave it black until the probe finishes.
+        let handle = engine_handle(None);
+        let engine_handle_bg = handle.clone();
+        let qpdf_path = settings.qpdf_path.clone();
+        let engine_weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    match QpdfEngine::new(qpdf_path.as_deref(), Arc::new(StdRunner)) {
+                        Ok(e) => Some(Arc::new(e) as Arc<dyn PdfEngine>),
+                        Err(e) => {
+                            tracing::warn!("QPDF engine unavailable: {e}");
+                            None
+                        }
+                    }
+                })
+                .await;
+            let missing = {
+                let mut guard = engine_handle_bg.lock().unwrap();
+                adopt_engine(&mut guard, found)
+            };
+            let missing_msg = if missing {
+                Some(i18n::tr(
+                    "QPDF not found. Configure it in Settings.",
+                    "QPDF غير موجود. اضبطه من الإعدادات.",
+                ))
+            } else {
+                None
+            };
+            let _ = cx.update(|cx| {
+                if let Some(msg) = missing_msg {
+                    toast(cx, msg, false);
+                }
+                let _ = engine_weak.update(cx, |v, cx| {
+                    v.engine_checked = true;
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
         let palette_input = cx.new(|cx| {
             TextInput::new_localized(cx, "Search tools…", "ابحث في الأدوات…", false)
         });
         cx.observe(&palette_input, |_, _, cx| cx.notify()).detach();
 
-        let weak = cx.weak_entity();
-        cx.spawn(async move |_, cx| {
-            let mut seen = String::new();
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(300))
-                    .await;
-                let key = drain_toasts()
-                    .iter()
-                    .map(|(m, s)| format!("{s}:{m}"))
-                    .collect::<Vec<_>>()
-                    .join("|");
-                if key != seen {
-                    seen = key;
-                    let _ = cx.update(|cx| {
-                        let _ = weak.update(cx, |_, cx| cx.notify());
-                    });
-                }
-            }
-        })
-        .detach();
+        toasts::set_shell_entity(cx.weak_entity());
 
-        Self {
+        let mut view = Self {
             tool: Tool::Home,
             focus_handle: cx.focus_handle(),
             engine: handle.clone(),
+            engine_checked: false,
             scroll_handle: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
             sidebar_collapsed: false,
             show_palette: false,
+            palette_selected: 0,
+            pending_drop: None,
             palette_input,
             saved_bounds: None,
+            last_saved_bounds: None,
+            last_bounds_save: Instant::now(),
             info_view: cx.new(|cx| InfoView::new(cx, handle.clone())),
             validate_view: cx.new(|_| ValidateView::new(handle.clone())),
             merge_view: cx.new(|_| MergeView::new(handle.clone())),
@@ -168,8 +203,14 @@ impl ShellView {
             attachments_view: cx.new(|cx| AttachmentsView::new(cx, handle.clone())),
             overlay_view: cx.new(|cx| OverlayView::new(cx, handle.clone())),
             inspect_view: cx.new(|cx| InspectView::new(cx, handle.clone())),
+            metadata_view: cx.new(|cx| MetadataView::new(cx, handle.clone())),
+            render_view: cx.new(|cx| RenderView::new(cx)),
             settings_view: cx.new(|_| SettingsView::new(handle)),
+        };
+        if !initial_files.is_empty() {
+            view.pending_drop = Some(initial_files);
         }
+        view
     }
 
     pub(crate) fn navigate(&mut self, tool: Tool) {
@@ -177,11 +218,26 @@ impl ShellView {
         self.scroll_handle.set_offset(Point::default());
     }
 
+    /// Show the Home drop picker for `files` (used by Home recent/history rows).
+    pub(crate) fn offer_drop(&mut self, files: Vec<PathBuf>) {
+        self.navigate(Tool::Home);
+        self.pending_drop = Some(files);
+    }
+
     pub(crate) fn toggle_sidebar(&mut self) {
         self.sidebar_collapsed = !self.sidebar_collapsed;
     }
 
+    /// While a modal overlay (palette/drop picker) is open, background
+    /// navigation shortcuts must not fire.
+    fn modal_open(&self) -> bool {
+        self.show_palette || self.pending_drop.is_some()
+    }
+
     fn cycle(&mut self, dir: i32, cx: &mut Context<Self>) {
+        if self.modal_open() {
+            return;
+        }
         let idx = Tool::ALL.iter().position(|t| *t == self.tool).unwrap_or(0) as i32;
         let next = (idx + dir).rem_euclid(Tool::ALL.len() as i32) as usize;
         self.navigate(Tool::ALL[next]);
@@ -189,6 +245,9 @@ impl ShellView {
     }
 
     fn goto_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.modal_open() {
+            return;
+        }
         if let Some(t) = Tool::ALL.get(index) {
             self.navigate(*t);
             cx.notify();
@@ -229,201 +288,6 @@ impl ShellView {
         self.goto_index(8, cx);
     }
 
-    fn filtered_tools(&self, cx: &gpui_kit::App) -> Vec<Tool> {
-        let q = self.palette_input.read(cx).content().trim().to_lowercase();
-        if q.is_empty() {
-            return Tool::ALL.to_vec();
-        }
-        Tool::ALL
-            .iter()
-            .copied()
-            .filter(|t| {
-                t.title().to_lowercase().contains(&q)
-                    || t.description().to_lowercase().contains(&q)
-                    || i18n::tool_title(*t).to_lowercase().contains(&q)
-                    || i18n::tool_description(*t).to_lowercase().contains(&q)
-            })
-            .collect()
-    }
-
-    pub(crate) fn on_toggle_palette(
-        &mut self,
-        _: &TogglePalette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.show_palette = !self.show_palette;
-        if self.show_palette {
-            let handle = self.palette_input.read(cx).handle().clone();
-            window.focus(&handle, cx);
-        }
-        cx.notify();
-    }
-
-    fn on_close_palette(&mut self, _: &ClosePalette, _: &mut Window, cx: &mut Context<Self>) {
-        if self.show_palette {
-            self.show_palette = false;
-            cx.notify();
-        }
-    }
-
-    fn on_palette_enter(&mut self, _: &PaletteEnter, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.show_palette {
-            return;
-        }
-        if let Some(first) = self.filtered_tools(cx).first().copied() {
-            self.navigate(first);
-            self.show_palette = false;
-            cx.notify();
-        }
-    }
-
-    fn palette_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let entity = cx.entity();
-        let is_ar = i18n::is_ar();
-        let tools = self.filtered_tools(cx);
-        let rows: Vec<_> = tools
-            .iter()
-            .map(|t| {
-                let e = entity.clone();
-                let tool = *t;
-                let accent = tool.category_accent();
-                let mut item = div()
-                    .id(format!("palette-{}", t.title()))
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap_2p5()
-                    .hover(|s| s.bg(rgb(Theme::hover_bg())))
-                    .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                        e.update(cx, |v, cx| {
-                            v.navigate(tool);
-                            v.show_palette = false;
-                            cx.notify();
-                        });
-                    });
-                item = if is_ar {
-                    item.flex_row_reverse()
-                } else {
-                    item.flex_row()
-                };
-                item.child(
-                    div()
-                        .w(px(26.0))
-                        .h(px(26.0))
-                        .rounded_md()
-                        .bg(rgba(Theme::with_alpha(accent, 0x24)))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .flex_none()
-                        .child(tool_icon(tool).size(px(14.0)).text_color(rgb(accent))),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .when(is_ar, |d| d.items_end())
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(Theme::text()))
-                                .child(i18n::tool_title(tool)),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(Theme::text_dim()))
-                                .child(i18n::tool_description(tool)),
-                        ),
-                )
-                .when_some(tool.shortcut(), |d, sc| {
-                    d.child(
-                        div()
-                            .px_1p5()
-                            .py(px(1.0))
-                            .rounded_sm()
-                            .bg(rgb(Theme::control_bg()))
-                            .border_1()
-                            .border_color(rgb(Theme::border()))
-                            .text_xs()
-                            .text_color(rgb(Theme::text_muted()))
-                            .child(sc),
-                    )
-                })
-            })
-            .collect();
-
-        div()
-            .absolute()
-            .inset_0()
-            .bg(rgba(0x00000073))
-            .on_mouse_up(MouseButton::Left, {
-                let e = entity.clone();
-                move |_, _, cx| {
-                    e.update(cx, |v, cx| {
-                        v.show_palette = false;
-                        cx.notify();
-                    });
-                }
-            })
-            .child(
-                div()
-                    .absolute()
-                    .top(px(64.0))
-                    .left(px(0.0))
-                    .right(px(0.0))
-                    .flex()
-                    .flex_row()
-                    .justify_center()
-                    .child(
-                        div()
-                            .w(px(560.0))
-                            .max_h(px(460.0))
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .p_2p5()
-                            .rounded_xl()
-                            .bg(rgb(Theme::panel_bg()))
-                            .border_1()
-                            .border_color(rgb(Theme::border_strong()))
-                            .shadow_lg()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(self.palette_input.clone())
-                            .child(
-                                div()
-                                    .id("palette-list")
-                                    .mt_1()
-                                    .max_h(px(360.0))
-                                    .overflow_y_scroll()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_0p5()
-                                    .when(rows.is_empty(), |d| {
-                                        d.child(
-                                            div()
-                                                .py_6()
-                                                .text_center()
-                                                .text_sm()
-                                                .text_color(rgb(Theme::text_muted()))
-                                                .child(i18n::tr(
-                                                    "No matching tools found",
-                                                    "لم يتم العثور على أدوات مطابقة",
-                                                )),
-                                        )
-                                    })
-                                    .children(rows),
-                            ),
-                    ),
-            )
-    }
 
     fn workspace(&self, cx: &mut Context<Self>, cols: usize) -> impl IntoElement {
         let is_ar = i18n::is_ar();
@@ -431,7 +295,13 @@ impl ShellView {
 
         let mut header = rtl_row().items_center().gap_3();
         header = header
-            .child(
+            .child(if self.tool == Tool::Home {
+                gpui_kit::img(Theme::logo_path())
+                    .w(px(44.0))
+                    .h(px(44.0))
+                    .flex_none()
+                    .into_any_element()
+            } else {
                 div()
                     .w(px(40.0))
                     .h(px(40.0))
@@ -443,8 +313,9 @@ impl ShellView {
                     .items_center()
                     .justify_center()
                     .flex_none()
-                    .child(tool_icon(self.tool).size(px(20.0)).text_color(rgb(accent))),
-            )
+                    .child(tool_icon(self.tool).size(px(20.0)).text_color(rgb(accent)))
+                    .into_any_element()
+            })
             .child(
                 div()
                     .flex_1()
@@ -495,6 +366,7 @@ impl ShellView {
             Tool::Home => page.child(crate::presentation::home::home(
                 cx.entity(),
                 &self.engine,
+                self.engine_checked,
                 cols,
             )),
             Tool::Info => page.child(self.info_view.clone()),
@@ -510,15 +382,117 @@ impl ShellView {
             Tool::Decrypt => page.child(self.decrypt_view.clone()),
             Tool::Optimize => page.child(self.optimize_view.clone()),
             Tool::DeepInspect => page.child(self.inspect_view.clone()),
+            Tool::Metadata => page.child(self.metadata_view.clone()),
+            Tool::Render => page.child(self.render_view.clone()),
             Tool::Settings => page.child(self.settings_view.clone()),
         };
 
-        page.with_animation(
-            format!("page-{}", self.tool.title()),
-            gpui_kit::Animation::new(Duration::from_millis(160))
-                .with_easing(gpui_kit::ease_out_quint()),
-            |this, delta| this.opacity(delta).top(px((1.0 - delta) * 6.0)),
-        )
+        if Theme::reduce_motion() {
+            page.into_any_element()
+        } else {
+            page.with_animation(
+                format!("page-{}", self.tool.title()),
+                gpui_kit::Animation::new(Duration::from_millis(160))
+                    .with_easing(gpui_kit::ease_out_quint()),
+                |this, delta| this.opacity(delta).top(px((1.0 - delta) * 6.0)),
+            )
+            .into_any_element()
+        }
+    }
+
+    /// Navigate to `tool`; deliver a pending Home drop there if one is waiting.
+    fn pick_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        self.navigate(tool);
+        self.show_palette = false;
+        if !matches!(tool, Tool::Home | Tool::Settings) {
+            if let Some(pdfs) = self.pending_drop.take() {
+                self.deliver(tool, pdfs, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Hand dropped PDFs to `tool`'s view (Merge gets all, others the first).
+    fn deliver(&mut self, tool: Tool, pdfs: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let dropped = pdfs.len();
+        let files = files_for_tool(tool, pdfs);
+        let Some(first) = files.first().cloned() else {
+            return;
+        };
+        if dropped > 1 && !is_batch_tool(tool) {
+            toast(
+                cx,
+                i18n::tr(
+                    "Only the first file will be used",
+                    "سيتم استخدام الملف الأول فقط",
+                ),
+                false,
+            );
+        }
+        match tool {
+            Tool::Merge => self.merge_view.update(cx, |v, cx| {
+                v.add_files(files);
+                cx.notify();
+            }),
+            Tool::Info => self.info_view.update(cx, |v, cx| {
+                v.set_picked(first);
+                cx.notify();
+            }),
+            Tool::Validate => self.validate_view.update(cx, |v, cx| {
+                v.set_picked(first);
+                cx.notify();
+            }),
+            Tool::Split => self.split_view.update(cx, |v, cx| {
+                v.add_files(files);
+                cx.notify();
+            }),
+            Tool::Rotate => self.rotate_view.update(cx, |v, cx| {
+                v.add_files(files, cx);
+                cx.notify();
+            }),
+            Tool::Extract => self.extract_view.update(cx, |v, cx| {
+                v.add_files(files, cx);
+                cx.notify();
+            }),
+            Tool::Organize => self.organize_view.update(cx, |v, cx| {
+                v.add_files(files, cx);
+                cx.notify();
+            }),
+            Tool::Attachments => self.attachments_view.update(cx, |v, cx| {
+                v.add_files(files);
+                cx.notify();
+            }),
+            Tool::Overlay => self.overlay_view.update(cx, |v, cx| {
+                v.add_files(files);
+                cx.notify();
+            }),
+            Tool::Encrypt => self.encrypt_view.update(cx, |v, cx| {
+                v.add_files(files);
+                cx.notify();
+            }),
+            Tool::Decrypt => self.decrypt_view.update(cx, |v, cx| {
+                v.add_files(files);
+                cx.notify();
+            }),
+            Tool::Optimize => self.optimize_view.update(cx, |v, cx| {
+                v.add_files(files);
+                cx.notify();
+            }),
+            Tool::DeepInspect => self.inspect_view.update(cx, |v, cx| {
+                v.set_picked(first);
+                cx.notify();
+            }),
+            Tool::Metadata => self.metadata_view.update(cx, |v, cx| {
+                v.set_picked(first, cx);
+                cx.notify();
+            }),
+            Tool::Render => self.render_view.update(cx, |v, cx| {
+                v.set_picked(first);
+                cx.notify();
+            }),
+            Tool::Home | Tool::Settings => {}
+        }
+        cx.notify();
     }
 
     /// Shared OS-file-drop handler: routes dropped PDFs to the active tool.
@@ -531,81 +505,12 @@ impl ShellView {
                 return;
             }
             entity.update(cx, |view, cx| {
-                let first = pdfs[0].clone();
-                match view.tool {
-                    Tool::Home => {
-                        // Stay on Home; files are queued in Merge with a toast.
-                        let n = pdfs.len();
-                        view.merge_view.update(cx, |v, cx| {
-                            v.add_files(pdfs);
-                            cx.notify();
-                        });
-                        toast(
-                            if crate::presentation::i18n::is_ar() {
-                                crate::presentation::arabic_shape::visual(&format!(
-                                    "تمت إضافة {n} ملف — افتح دمج للمتابعة"
-                                ))
-                            } else {
-                                format!("{n} file(s) added — open Merge to continue")
-                            },
-                            true,
-                        );
-                    }
-                    Tool::Merge => {
-                        view.merge_view.update(cx, |v, cx| {
-                            v.add_files(pdfs);
-                            cx.notify();
-                        });
-                    }
-                    Tool::Info => view.info_view.update(cx, |v, cx| {
-                        v.set_picked(first);
-                        cx.notify();
-                    }),
-                    Tool::Validate => view.validate_view.update(cx, |v, cx| {
-                        v.set_picked(first);
-                        cx.notify();
-                    }),
-                    Tool::Split => view.split_view.update(cx, |v, cx| {
-                        v.set_picked(first);
-                        cx.notify();
-                    }),
-                    Tool::Rotate => view.rotate_view.update(cx, |v, cx| {
-                        v.set_picked(first);
-                        cx.notify();
-                    }),
-                    Tool::Extract => view.extract_view.update(cx, |v, cx| {
-                        v.set_picked(first);
-                        cx.notify();
-                    }),
-                    Tool::Organize => view.organize_view.update(cx, |v, cx| {
-                        v.set_picked(first);
-                        cx.notify();
-                    }),
-                    Tool::Attachments => view.attachments_view.update(cx, |v, cx| {
-                        v.set_picked(first);
-                        cx.notify();
-                    }),
-                    Tool::Overlay => view.overlay_view.update(cx, |v, cx| {
-                        v.set_picked(first);
-                        cx.notify();
-                    }),
-                    Tool::Encrypt => view.encrypt_view.update(cx, |v, cx| {
-                        v.set_picked(first);
-                        cx.notify();
-                    }),
-                    Tool::Decrypt => view.decrypt_view.update(cx, |v, cx| {
-                        v.set_picked(first);
-                        cx.notify();
-                    }),
-                    Tool::Optimize => view.optimize_view.update(cx, |v, cx| {
-                        v.set_picked(first);
-                        cx.notify();
-                    }),
-                    Tool::DeepInspect => view.inspect_view.update(cx, |v, cx| {
-                        v.set_picked(first);
-                        cx.notify();
-                    }),
-                    Tool::Settings => {}
+                if view.tool == Tool::Home {
+                    // Ask which tool should open the dropped files.
+                    view.pending_drop = Some(pdfs);
+                } else {
+                    let tool = view.tool;
+                    view.deliver(tool, pdfs, cx);
                 }
                 cx.notify();
             });
@@ -665,6 +570,20 @@ impl gpui_kit::Focusable for ShellView {
 
 impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Persist window bounds (debounced) so the next launch restores them.
+        let wb = window.bounds();
+        if self.last_saved_bounds != Some(wb) && self.last_bounds_save.elapsed() > Duration::from_millis(800) {
+            self.last_saved_bounds = Some(wb);
+            self.last_bounds_save = Instant::now();
+            let mut s = config::load();
+            s.window = Some(config::WindowState {
+                x: f32::from(wb.origin.x),
+                y: f32::from(wb.origin.y),
+                width: f32::from(wb.size.width),
+                height: f32::from(wb.size.height),
+            });
+            let _ = config::save(&s);
+        }
         let entity = cx.entity();
         let is_ar = i18n::is_ar();
         let vw = window.viewport_size().width;
@@ -710,20 +629,6 @@ impl Render for ShellView {
             );
         }
 
-        let (qpdf_color, qpdf_text) = {
-            let guard = self.engine.lock().unwrap();
-            match guard.as_ref() {
-                Some(e) => {
-                    let v = e.version();
-                    (Theme::success(), format!("QPDF {}.{}.{}", v.0, v.1, v.2))
-                }
-                None => (
-                    Theme::error(),
-                    i18n::tr("QPDF not found", "لم يتم العثور على QPDF"),
-                ),
-            }
-        };
-
         // Custom scrollbar thumb geometry from the scroll handle state.
         let viewport_h = f32::from(window.viewport_size().height);
         let max_off = f32::from(self.scroll_handle.max_offset().y);
@@ -749,7 +654,6 @@ impl Render for ShellView {
         };
 
         let drop_entity = entity.clone();
-        let status_entity = entity.clone();
         let root = Theme::app_bg()
             .relative()
             .flex()
@@ -770,7 +674,11 @@ impl Render for ShellView {
             .on_action(cx.listener(Self::on_tool9))
             .on_action(cx.listener(Self::on_toggle_palette))
             .on_action(cx.listener(Self::on_close_palette))
-            .on_action(cx.listener(Self::on_palette_enter));
+            .on_action(cx.listener(Self::on_palette_enter))
+            .on_action(cx.listener(Self::on_palette_up))
+            .on_action(cx.listener(Self::on_palette_down))
+            .on_action(cx.listener(Self::on_focus_next))
+            .on_action(cx.listener(Self::on_focus_prev));
 
         let mut row = div().flex().flex_1().min_h_0();
         row = if is_ar {
@@ -813,46 +721,7 @@ impl Render for ShellView {
                         self.tool == Tool::Settings,
                         compact,
                     ))
-                    .child(
-                        div()
-                            .id("qpdf-status-pill")
-                            .cursor_pointer()
-                            .flex()
-                            .when(is_ar, |d| d.flex_row_reverse())
-                            .when(!is_ar, |d| d.flex_row())
-                            .items_center()
-                            .gap_2()
-                            .px_2p5()
-                            .py_1p5()
-                            .rounded_md()
-                            .bg(rgb(Theme::panel_bg()))
-                            .border_1()
-                            .border_color(rgb(Theme::border()))
-                            .hover(|s| s.border_color(rgb(Theme::accent())))
-                            .when(compact, |c| c.justify_center())
-                            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                                status_entity.update(cx, |v, cx| {
-                                    v.navigate(Tool::Settings);
-                                    cx.notify();
-                                });
-                            })
-                            .child(
-                                div()
-                                    .w(px(8.0))
-                                    .h(px(8.0))
-                                    .rounded_full()
-                                    .bg(rgb(qpdf_color)),
-                            )
-                            .when(!compact, |c| {
-                                c.child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(Theme::text_muted()))
-                                        .child(qpdf_text.clone()),
-                                )
-                            }),
-                    ),
+
             );
         }
 
@@ -918,6 +787,79 @@ impl Render for ShellView {
         .child(row)
         .on_drop::<ExternalPaths>(Self::drop_handler(drop_entity))
         .when(self.show_palette, |r| r.child(self.palette_overlay(cx)))
+        .when(self.pending_drop.is_some(), |r| {
+            r.child(self.drop_picker_overlay(cx))
+        })
         .when(!drain_toasts().is_empty(), |r| r.child(self.toasts_overlay()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::ProcessOutput;
+    use crate::infrastructure::config::Settings;
+    use crate::domain::error::AppResult;
+
+    struct FakeEngine;
+
+    impl PdfEngine for FakeEngine {
+        fn run(&self, _op: &crate::domain::operation::Operation) -> AppResult<ProcessOutput> {
+            Ok(ProcessOutput {
+                exit_code: 0,
+                stdout: String::new(),
+                stdout_bytes: Vec::new(),
+                stderr: String::new(),
+            })
+        }
+        fn version(&self) -> (u32, u32, u32) {
+            (12, 0, 0)
+        }
+        fn executable(&self) -> &std::path::Path {
+            std::path::Path::new("fake-qpdf")
+        }
+    }
+
+    fn settings(preset: Option<&str>, system: Option<bool>) -> Settings {
+        Settings {
+            accent_preset: preset.map(str::to_owned),
+            accent_system: system,
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn system_accent_only_when_effective_preset_is_system() {
+        // Named preset wins (mirrors ShellView::new): violet + legacy flag off.
+        assert!(!wants_system_accent(&settings(Some("violet"), Some(false))));
+        assert!(!wants_system_accent(&settings(Some("violet"), Some(true))));
+        assert!(wants_system_accent(&settings(Some("system"), Some(false))));
+        // No preset: the legacy follow-system flag decides.
+        assert!(wants_system_accent(&settings(None, Some(true))));
+        assert!(!wants_system_accent(&settings(None, Some(false))));
+        assert!(!wants_system_accent(&settings(None, None)));
+    }
+
+    #[test]
+    fn adopt_engine_fills_missing_and_reports_missing() {
+        let found: Option<Arc<dyn PdfEngine>> = Some(Arc::new(FakeEngine));
+        let mut current: Option<Arc<dyn PdfEngine>> = None;
+        assert!(!adopt_engine(&mut current, found.clone()));
+        assert!(current.is_some());
+    }
+
+    #[test]
+    fn adopt_engine_does_not_clobber_settings_applied_engine() {
+        let existing: Option<Arc<dyn PdfEngine>> = Some(Arc::new(FakeEngine));
+        let mut current = existing.clone();
+        assert!(!adopt_engine(&mut current, None));
+        assert!(current.is_some(), "startup check must not clear a user-applied engine");
+    }
+
+    #[test]
+    fn adopt_engine_reports_missing_when_still_absent() {
+        let mut current: Option<Arc<dyn PdfEngine>> = None;
+        assert!(adopt_engine(&mut current, None));
+        assert!(current.is_none());
     }
 }

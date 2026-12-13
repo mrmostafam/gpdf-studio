@@ -1,98 +1,189 @@
 use std::path::PathBuf;
 
-use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::{div, prelude::*, px, rgb, rgba, Context, Entity, FontWeight, Render, Task, Window};
 
 use crate::application::{rotate_pdf, EngineHandle, RotateReport};
 use crate::domain::error::AppError;
 use crate::domain::page_range::PageRange;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
-
-use crate::presentation::components::button::{button, button_with_icon};
+use crate::presentation::components::button::{action_button, segmented_group, segmented_option, toggle_switch};
 use crate::presentation::components::drop_zone::drop_zone;
-use crate::presentation::components::file_row::file_row;
+use crate::presentation::components::file_row::{file_row, picked_file_card};
 use crate::presentation::components::text_input::TextInput;
+use crate::presentation::components::ui::{
+    field_label, rtl_row, section_card,
+};
+use crate::presentation::i18n;
 use crate::presentation::theme::Theme;
 
-enum Status {
-    Idle,
-    Running,
-    Done(RotateReport),
-    Failed { message: String, details: Option<String> },
-}
+type Status = crate::presentation::components::ui::RunState<RotateReport>;
 
 /// Rotate PDF tool: input, angle + direction, page range, output, async rotate.
 pub struct RotateView {
     engine: EngineHandle,
     picked: Option<PathBuf>,
+    extra_files: Vec<PathBuf>,
     output: Option<PathBuf>,
     angle: i32,
     clockwise: bool,
     range_input: Entity<TextInput>,
+    page_count: Option<u32>,
+    thumbs: Vec<PathBuf>,
+    show_thumbs: bool,
     status: Status,
+    show_details: bool,
     task: Option<Task<()>>,
 }
 
 impl RotateView {
     pub fn new(cx: &mut Context<Self>, engine: EngineHandle) -> Self {
+        let saved = crate::presentation::components::ui::last_options("rotate");
+        let get = |k: &str| saved.as_ref().and_then(|v| v.get(k));
+        let saved_angle = get("angle").and_then(|v| v.as_i64()).unwrap_or(90) as i32;
+        let angle = if [90, 180, 270].contains(&saved_angle) { saved_angle } else { 90 };
+        let clockwise = get("clockwise").and_then(|v| v.as_bool()).unwrap_or(true);
+        let range_init = get("range").and_then(|v| v.as_str()).unwrap_or("").to_string();
         Self {
             engine,
             picked: None,
+            extra_files: Vec::new(),
             output: None,
-            angle: 90,
-            clockwise: true,
-            range_input: cx.new(|cx| TextInput::new_localized(cx, "All pages (e.g. 1-3,5)", "كل الصفحات (مثال 1-3,5)", false)),
+            angle,
+            clockwise,
+            range_input: cx.new(|cx| TextInput::new_localized_with(cx, "All pages (e.g. 1-3,5)", "كل الصفحات (مثال 1-3,5)", false, &range_init)),
+            page_count: None,
+            thumbs: Vec::new(),
+            show_thumbs: true,
             status: Status::Idle,
+            show_details: false,
             task: None,
         }
     }
 
-    pub fn set_picked(&mut self, path: PathBuf) {
-        self.picked = Some(path);
+    pub fn set_picked(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.add_files(vec![path], cx);
+    }
+
+    pub fn add_files(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        for path in files {
+            if self.picked.is_none() {
+                crate::presentation::components::ui::on_picked(&mut self.output, &path, "rotated");
+                self.picked = Some(path.clone());
+                self.page_count = None;
+                self.thumbs = Vec::new();
+                self.status = Status::Idle;
+                if let Some(engine) = self.engine.lock().unwrap().clone() {
+                    let entity = cx.entity();
+                    let thumbs_path = path.clone();
+                    cx.spawn(async move |_, cx| {
+                        let count = cx
+                            .background_executor()
+                            .spawn(async move { crate::application::get_page_count(engine.as_ref(), &path) })
+                            .await;
+                        let _ = cx.update(|cx| {
+                            let entity2 = entity.clone();
+                            entity.update(cx, |v, cx| {
+                                if let Ok(n) = count {
+                                    v.page_count = n;
+                                    if let Some(n) = n {
+                                        if n > 50 {
+                                            v.show_thumbs = false;
+                                        }
+                                        if v.show_thumbs {
+                                            crate::presentation::components::ui::spawn_thumbnails(cx, entity2, thumbs_path, n, |view: &mut RotateView, thumbs| {
+                                                view.thumbs = thumbs;
+                                            });
+                                        }
+                                    }
+                                }
+                                cx.notify();
+                            });
+                        });
+                    })
+                    .detach();
+                }
+            } else if self.picked.as_deref() != Some(path.as_path()) && !self.extra_files.contains(&path) {
+                crate::presentation::components::ui::record_recent(&path);
+                self.extra_files.push(path);
+            }
+        }
         self.status = Status::Idle;
     }
 
-    fn label(text: &str) -> gpui_kit::Div {
-        div().text_sm().text_color(rgb(Theme::text_muted())).child(text.to_string())
+    fn set_show_thumbs(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.show_thumbs = on;
+        if on && self.thumbs.is_empty() {
+            if let (Some(n), Some(picked)) = (self.page_count, self.picked.clone()) {
+                let entity = cx.entity();
+                crate::presentation::components::ui::spawn_thumbnails(cx, entity, picked, n, |view: &mut RotateView, thumbs| {
+                    view.thumbs = thumbs;
+                });
+            }
+        }
+    }
+
+    fn toggle_page(&mut self, page: u32, cx: &mut Context<Self>) {
+        let Some(count) = self.page_count else { return };
+        let text = self.range_input.read(cx).content().to_string();
+        let mut pages = PageRange::parse(&text).map(|r| r.expand(count)).unwrap_or_default();
+        if pages.contains(&page) {
+            pages.retain(|p| *p != page);
+        } else {
+            pages.push(page);
+        }
+        let rendered = PageRange::render_pages(&pages);
+        self.range_input.update(cx, |t, cx| t.set_content_no_window(&rendered, cx));
     }
 
     fn angle_button(entity: Entity<Self>, degrees: i32, angle: i32) -> impl IntoElement {
-        button(format!("rot-angle-{degrees}"), format!("{degrees}°"), degrees == angle, move |_, _, cx| {
-            entity.update(cx, |v, cx| {
-                v.angle = degrees;
-                cx.notify();
-            });
-        })
+        segmented_option(
+            format!("rot-angle-{degrees}"),
+            format!("{degrees}°"),
+            degrees == angle,
+            move |_, _, cx| {
+                entity.update(cx, |v, cx| {
+                    v.angle = degrees;
+                    cx.notify();
+                });
+            },
+        )
     }
 
-    fn status_panel(&self) -> gpui_kit::Div {
-        let mut panel = Theme::panel();
-        panel = match &self.status {
-            Status::Idle => panel.child(
-                div().text_color(rgb(Theme::text_muted()))
-                    .child(crate::presentation::i18n::tr("Choose a PDF and output file, then click Rotate. The original is never modified.", "اختر PDF وملف إخراج ثم اضغط تدوير. الأصل لا يتغير أبدًا.")),
-            ),
-            Status::Running => panel.child(div().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Rotating…", "جارٍ التدوير…"))),
-            Status::Done(report) => {
-                let pages = report.page_count.map(|n| format!(" ({n} pages)")).unwrap_or_default();
-                panel
-                    .child(div().text_color(rgb(0x46a758)).child(crate::presentation::i18n::tr("Rotation complete", "اكتمل التدوير")))
-                    .child(
-                        div().mt_1().text_sm().text_color(rgb(Theme::text_muted()))
-                            .child(format!("Rotated by {}° → {}{}", report.degrees, report.output.display(), pages)),
-                    )
-            }
-            Status::Failed { message, details } => {
-                panel = panel.child(div().text_color(rgb(0xe5484d)).child(message.clone()));
-                if let Some(d) = details {
-                    panel = panel.child(
-                        div().mt_2().text_sm().text_color(rgb(Theme::text_muted())).child(d.clone()),
-                    );
+    fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let entity = cx.entity();
+        let engine_handle = self.engine.clone();
+        let cancel_entity = entity.clone();
+        let toggle_entity = entity.clone();
+        let show = self.show_details;
+        let has_details = matches!(self.status, Status::Failed { details: Some(_), .. });
+        crate::presentation::components::ui::run_status_panel(
+            &self.status,
+            "rot",
+            &i18n::tr("Choose a PDF and output file, then click Rotate. The original is never modified.", "اختر PDF وملف إخراج ثم اضغط تدوير. الأصل لا يتغير أبدًا."),
+            &i18n::tr("Rotating PDF…", "جارٍ تدوير PDF…"),
+            Some(("rotate-cancel".to_string(), Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+                if let Some(e) = engine_handle.lock().unwrap().as_ref() {
+                    crate::application::PdfEngine::request_cancel(&**e);
                 }
-                panel
-            }
-        };
-        panel
+                cancel_entity.update(cx, |_, cx| cx.notify());
+            }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)),
+            |report| {
+                let pages = report.page_count.map(|n| format!(" • {n} {}", i18n::tr("pages", "صفحات"))).unwrap_or_default();
+                (i18n::tr("Rotation complete", "اكتمل التدوير"), format!("{}° → {}{}", report.degrees, report.output.display(), pages), Some(report.output.clone()), Vec::new())
+            },
+            show,
+            if has_details {
+                Some(Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+                    toggle_entity.update(cx, |v, cx| {
+                        v.show_details = !show;
+                        cx.notify();
+                    });
+                }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)
+            } else {
+                None
+            },
+        )
     }
 }
 
@@ -100,78 +191,147 @@ impl Render for RotateView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         let browse_entity = cx.entity();
+        let clear_entity = cx.entity();
         let out_entity = cx.entity();
-        let dir_entity = cx.entity();
+        let cw_entity = cx.entity();
+        let ccw_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
         let picked = self.picked.clone();
+        let extra_files = self.extra_files.clone();
         let output = self.output.clone();
         let range_input = self.range_input.clone();
         let degrees = if self.clockwise { self.angle } else { -self.angle };
         let running = matches!(self.status, Status::Running);
+        let selected_pages: Vec<u32> = PageRange::parse(range_input.read(cx).content())
+            .map(|r| r.expand(self.page_count.unwrap_or(0)))
+            .unwrap_or_default();
+        let is_ar = i18n::is_ar();
 
         div()
             .flex()
             .flex_col()
             .gap_4()
-            
-                        .when(self.picked.is_none(), |col| {
-                col.child(drop_zone("dz-rotate", crate::presentation::i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"), crate::presentation::i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"), {
-                    let e = entity.clone();
+            .when(self.picked.is_none(), |col| {
+                col.child(drop_zone(
+                    "dz-rotate",
+                    i18n::tr("Drop PDF file here", "أسقط ملف PDF هنا"),
+                    i18n::tr("or click here to browse", "أو اضغط هنا لاستعراض الملفات"),
+                    {
+                        let e = entity.clone();
+                        move |_, _, cx| {
+                            if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                                e.update(cx, |v, cx| {
+                                    v.set_picked(p, cx);
+                                    cx.notify();
+                                });
+                            }
+                        }
+                    },
+                ))
+            })
+            .when_some(self.picked.as_ref(), |c, path| {
+                c.child(picked_file_card(
+                    "rot-in",
+                    i18n::tr("Input PDF", "ملف PDF المدخل"),
+                    path,
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
-                            e.update(cx, |v, cx| { v.set_picked(p); cx.notify(); });
+                            browse_entity.update(cx, |v, cx| {
+                                v.set_picked(p, cx);
+                                cx.notify();
+                            });
                         }
-                    }
-                }))
-            })
-            .when(self.picked.is_some(), |c| c.child(file_row(
-                &crate::presentation::i18n::tr("PDF file", "ملف PDF"),
-                self.picked.as_ref(),
-                crate::presentation::i18n::tr("No file selected", "لم يتم اختيار ملف"),
-                move |_, _, cx| {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
-                        browse_entity.update(cx, |v, cx| {
-                            v.picked = Some(p);
+                    },
+                    move |_, _, cx| {
+                        clear_entity.update(cx, |v, cx| {
+                            v.picked = None;
+                            v.extra_files.clear();
+                            v.page_count = None;
+                            v.thumbs.clear();
                             v.status = Status::Idle;
                             cx.notify();
                         });
-                    }
-                },
-            )))
+                    },
+                ))
+            })
             .child(
-                Theme::panel()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(div().text_base().text_color(rgb(Theme::text())).child(crate::presentation::i18n::tr("Rotation", "التدوير")))
-            .child(Self::label(&crate::presentation::i18n::tr("Rotation angle", "زاوية التدوير")))
-            .child(
-                div().flex().flex_row().gap_3().items_center()
-                    .child(Self::angle_button(cx.entity(), 90, self.angle))
-                    .child(Self::angle_button(cx.entity(), 180, self.angle))
-                    .child(Self::angle_button(cx.entity(), 270, self.angle))
+                section_card(i18n::tr("Rotation Settings", "إعدادات التدوير"))
+                    .child(field_label(i18n::tr("Angle & direction", "الزاوية والاتجاه")))
                     .child(
-                        button(
-                            "rot-direction",
-                            if self.clockwise { crate::presentation::i18n::tr("Clockwise", "مع عقارب الساعة") } else { crate::presentation::i18n::tr("Counter-clockwise", "عكس عقارب الساعة") },
-                            false,
-                            move |_, _, cx| {
-                                dir_entity.update(cx, |v, cx| {
-                                    v.clockwise = !v.clockwise;
-                                    cx.notify();
-                                });
-                            },
-                        ),
+                        rtl_row()
+                            .gap_3()
+                            .items_center()
+                            .flex_wrap()
+                            .child(
+                                segmented_group()
+                                    .child(Self::angle_button(cx.entity(), 90, self.angle))
+                                    .child(Self::angle_button(cx.entity(), 180, self.angle))
+                                    .child(Self::angle_button(cx.entity(), 270, self.angle)),
+                            )
+                            .child(
+                                segmented_group()
+                                    .child(segmented_option(
+                                        "rot-cw",
+                                        i18n::tr("Clockwise", "مع عقارب الساعة"),
+                                        self.clockwise,
+                                        move |_, _, cx| {
+                                            cw_entity.update(cx, |v, cx| {
+                                                v.clockwise = true;
+                                                cx.notify();
+                                            });
+                                        },
+                                    ))
+                                    .child(segmented_option(
+                                        "rot-ccw",
+                                        i18n::tr("Counter-clockwise", "عكس عقارب الساعة"),
+                                        !self.clockwise,
+                                        move |_, _, cx| {
+                                            ccw_entity.update(cx, |v, cx| {
+                                                v.clockwise = false;
+                                                cx.notify();
+                                            });
+                                        },
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(rgba(Theme::accent_tint()))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(Theme::accent()))
+                                    .child(format!("{degrees:+}°")),
+                            ),
                     )
-                    .child(div().text_sm().text_color(rgb(Theme::text_muted())).child(format!("= {degrees:+}°"))),
-            )
-            .child(Self::label(&crate::presentation::i18n::tr("Pages to rotate (blank = all pages)", "الصفحات المراد تدويرها (فارغ = كل الصفحات)")))
-            .child(div().max_w(px(320.0)).when(crate::presentation::i18n::is_ar(), |d| d.ml_auto()).child(range_input.clone()))
+                    .child(field_label(i18n::tr(
+                        "Pages to rotate (blank = all pages)",
+                        "الصفحات المراد تدويرها (فارغ = كل الصفحات)",
+                    )))
+                    .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(range_input.clone()))
+                    .child(crate::presentation::components::ui::page_range_chips(range_input.clone(), self.page_count, "rot"))
+                    .child(crate::presentation::components::ui::page_range_hint(range_input.read(cx).content(), self.page_count))
+                    .child(toggle_switch("rot-show-thumbs", i18n::tr("Show page previews", "إظهار معاينة الصفحات"), self.show_thumbs, {
+                        let entity = cx.entity();
+                        move |_, _, cx| {
+                            entity.update(cx, |v, cx| {
+                                let next = !v.show_thumbs;
+                                v.set_show_thumbs(next, cx);
+                                cx.notify();
+                            });
+                        }
+                    }))
+                    .when(self.show_thumbs && !self.thumbs.is_empty(), |c| {
+                        c.child(crate::presentation::components::ui::thumbnail_grid(cx.entity(), &self.thumbs, &selected_pages, "rot", |v: &mut RotateView, cx, p| {
+                            v.toggle_page(p, cx);
+                        }))
+                    }),
             )
             .child(file_row(
-                &crate::presentation::i18n::tr("Output file", "ملف الإخراج"),
+                i18n::tr("Output file", "ملف الإخراج"),
                 self.output.as_ref(),
-                &crate::presentation::i18n::tr("No output chosen", "لم يتم اختيار مخرج"),
+                i18n::tr("No output chosen", "لم يتم اختيار مخرج"),
                 move |_, _, cx| {
                     if let Some(p) = rfd::FileDialog::new()
                         .add_filter("PDF", &["pdf"])
@@ -186,57 +346,65 @@ impl Render for RotateView {
                 },
             ))
             .child(
-                div().flex().flex_row().gap_3().items_center().child(
-                    button_with_icon(
-                        "rotate-run",
-                        Icon::new(IconName::RotateCw),
-                        if running { crate::presentation::i18n::tr("Rotating…", "جارٍ التدوير…") } else { crate::presentation::i18n::tr("Rotate PDF", "تدوير PDF") },
-                        true,
-                        move |_, _, cx| {
-                            let range_text = range_input.read(cx).content().trim().to_string();
-                            let mut fail = |msg: String| {
-                                entity.update(cx, |v, cx| {
-                                    v.status = Status::Failed { message: msg, details: None };
-                                    cx.notify();
-                                });
-                            };
-                            let Some(input) = picked.clone() else {
-                                fail(crate::presentation::i18n::tr("Choose a PDF file first.", "اختر ملف PDF أولًا.").into());
+                rtl_row().gap_3().items_center().child(action_button(
+                    "rotate-run",
+                    Icon::new(IconName::RotateCw),
+                    if running {
+                        i18n::tr("Rotating…", "جارٍ التدوير…")
+                    } else {
+                        i18n::tr("Rotate PDF", "تدوير PDF")
+                    },
+                    running,
+                    move |_, _, cx| {
+                        let range_text = range_input.read(cx).content().trim().to_string();
+                        let mut fail = |msg: String| {
+                            entity.update(cx, |v, cx| {
+                                v.status = Status::Failed { message: msg, details: None };
+                                cx.notify();
+                            });
+                        };
+                        let Some(input) = picked.clone() else {
+                            fail(i18n::tr("Choose a PDF file first.", "اختر ملف PDF أولًا."));
+                            return;
+                        };
+                        let Some(output) = output.clone() else {
+                            fail(i18n::tr("Choose an output file first.", "اختر ملف إخراج أولًا."));
+                            return;
+                        };
+                        let Some(engine) = engine.clone() else {
+                            fail(i18n::shape_if_ar(&AppError::QpdfNotFound.user_message()));
+                            return;
+                        };
+                        let pages = match PageRange::parse(&range_text) {
+                            Ok(p) => p,
+                            Err(e) => {
+                                fail(i18n::shape_if_ar(&e.user_message()));
                                 return;
-                            };
-                            let Some(output) = output.clone() else {
-                                fail(crate::presentation::i18n::tr("Choose an output file first.", "اختر ملف إخراج أولًا.").into());
-                                return;
-                            };
-                            let Some(engine) = engine.clone() else {
-                                fail(AppError::QpdfNotFound.user_message());
-                                return;
-                            };
-                            let pages = match PageRange::parse(&range_text) {
-                                Ok(p) => p,
-                                Err(e) => {
-                                    fail(e.user_message());
-                                    return;
-                                }
-                            };
+                            }
+                        };
+                        crate::presentation::components::ui::save_last_options("rotate", serde_json::json!({"angle": degrees.abs(), "clockwise": degrees >= 0, "range": range_text}));
+                        let all_files: Vec<PathBuf> = picked.iter().cloned().chain(extra_files.iter().cloned()).collect();
+                        if all_files.len() > 1 {
                             let work = cx.background_executor().spawn(async move {
-                                rotate_pdf(engine.as_ref(), &input, pages, degrees, &output)
+                                crate::presentation::components::ui::run_batch("Rotate PDF", &all_files, "rotated", |input, output| {
+                                    rotate_pdf(engine.as_ref(), input, pages.clone(), degrees, output).map(|_| ())
+                                })
                             });
                             let entity2 = entity.clone();
                             entity.update(cx, |v, cx| {
                                 v.status = Status::Running;
+                                v.show_details = false;
                                 v.task = Some(cx.spawn(async move |_, cx| {
-                                    let result = work.await;
+                                    let outcome = work.await;
                                     cx.update(|cx| {
                                         entity2.update(cx, |v, cx| {
-                                            v.status = match result {
-                                                Ok(report) => Status::Done(report),
-                                                Err(e) => Status::Failed {
-                                                    message: e.user_message(),
-                                                    details: e.details().map(str::to_owned),
-                                                },
-                                            };
-                                            match &v.status { Status::Done(_) => crate::presentation::shell::toast(crate::presentation::i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true), Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false), _ => {} }
+                                            let (done, failed) = (outcome.done, outcome.failed);
+                                            v.status = Status::BatchDone { done, failed, first_error: outcome.first_error.clone() };
+                                            if failed == 0 {
+                                                crate::presentation::shell::toast(cx, i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true);
+                                            } else {
+                                                crate::presentation::shell::toast(cx, outcome.first_error.clone().unwrap_or_else(|| i18n::tr("Some files failed", "فشلت بعض الملفات")), false);
+                                            }
                                             v.task = None;
                                             cx.notify();
                                         });
@@ -244,10 +412,46 @@ impl Render for RotateView {
                                 }));
                                 cx.notify();
                             });
-                        },
-                    ),
-                ),
+                            return;
+                        }
+                        let work = cx.background_executor().spawn(async move {
+                            rotate_pdf(engine.as_ref(), &input, pages, degrees, &output)
+                        });
+                        let entity2 = entity.clone();
+                        entity.update(cx, |v, cx| {
+                            v.status = Status::Running;
+                            v.show_details = false;
+                            v.task = Some(cx.spawn(async move |_, cx| {
+                                let result = work.await;
+                                cx.update(|cx| {
+                                    entity2.update(cx, |v, cx| {
+                                        v.status = match result {
+                                            Ok(report) => Status::Done(report),
+                                            Err(e) => Status::Failed {
+                                                message: i18n::shape_if_ar(&e.user_message()),
+                                                details: e.details().map(str::to_owned),
+                                            },
+                                        };
+                                        match &v.status {
+                                            Status::Done(_) => { crate::presentation::components::ui::record_history_and_open("Rotate PDF", v.picked.as_deref(), v.output.as_deref()); crate::presentation::shell::toast(cx, i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true) }
+                                            Status::Failed { message, .. } => { crate::presentation::components::ui::record_history("Rotate PDF", v.picked.as_deref(), v.output.as_deref(), false); crate::presentation::shell::toast(cx, message.clone(), false) }
+                                            _ => {}
+                                        }
+                                        v.task = None;
+                                        cx.notify();
+                                    });
+                                });
+                            }));
+                            cx.notify();
+                        });
+                    },
+                )),
             )
-            .child(self.status_panel())
+            .when(!self.extra_files.is_empty(), |c| {
+                c.child(crate::presentation::components::ui::extra_file_rows(cx.entity(), &self.extra_files, "rot", |v: &mut RotateView, i| {
+                    v.extra_files.remove(i);
+                }))
+            })
+            .child(self.status_panel(cx))
     }
 }

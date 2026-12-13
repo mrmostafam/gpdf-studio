@@ -21,7 +21,8 @@ pub fn build(op: &Operation, ctx: &BuildCtx) -> AppResult<Vec<OsString>> {
         | Operation::Decrypt { .. } | Operation::Optimize { .. }
         | Operation::AddAttachment { .. } | Operation::ListAttachments { .. }
         | Operation::ShowAttachment { .. } | Operation::CopyEncryption { .. }
-        | Operation::CopyAttachments { .. } | Operation::Inspect { .. } | Operation::Qdf { .. } => {
+        | Operation::CopyAttachments { .. } | Operation::Inspect { .. } | Operation::Qdf { .. }
+        | Operation::UpdateInfo { .. } | Operation::SetPageLabels { .. } => {
             transform::build(op, ctx)
         }
         Operation::Merge { .. } | Operation::Split { .. } | Operation::Organize { .. } | Operation::Extract { .. } | Operation::Overlay { .. }

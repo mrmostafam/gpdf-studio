@@ -38,6 +38,55 @@ impl PageRange {
         Ok(())
     }
 
+    /// Expand against a known page count for UI preview: order and
+    /// duplicates preserved, pages clamped to `1..=total`, `x…` segments
+    /// removed from the result wherever they appear. Total 0 → empty.
+    pub fn expand(&self, total: u32) -> Vec<u32> {
+        if total == 0 {
+            return Vec::new();
+        }
+        let mut excluded: Vec<u32> = Vec::new();
+        for seg in &self.0 {
+            if let Segment::Exclude(inner) = seg {
+                excluded.extend(expand_segment(inner, total));
+            }
+        }
+        let mut out = Vec::new();
+        for seg in &self.0 {
+            if matches!(seg, Segment::Exclude(_)) {
+                continue;
+            }
+            for p in expand_segment(seg, total) {
+                if !excluded.contains(&p) {
+                    out.push(p);
+                }
+            }
+        }
+        out
+    }
+
+    /// Compact a page list back to range syntax: ascending consecutive
+    /// runs become `a-b`, everything else stays comma-separated.
+    pub fn render_pages(pages: &[u32]) -> String {
+        if pages.is_empty() {
+            return String::new();
+        }
+        let mut parts: Vec<String> = Vec::new();
+        let mut start = pages[0];
+        let mut prev = pages[0];
+        for &p in &pages[1..] {
+            if p == prev + 1 {
+                prev = p;
+            } else {
+                parts.push(if start == prev { start.to_string() } else { format!("{start}-{prev}") });
+                start = p;
+                prev = p;
+            }
+        }
+        parts.push(if start == prev { start.to_string() } else { format!("{start}-{prev}") });
+        parts.join(",")
+    }
+
     /// Render back to QPDF syntax. `u32::MAX` renders as `z`.
     pub fn to_qpdf(&self) -> String {
         self.0.iter().map(render).collect::<Vec<_>>().join(",")
@@ -111,6 +160,49 @@ fn parse_range(a: &str, b: &str, whole: &str) -> AppResult<Segment> {
     }
 }
 
+fn expand_segment(seg: &Segment, total: u32) -> Vec<u32> {
+    let in_range = |p: u32| (1..=total).contains(&p);
+    match seg {
+        Segment::Single(p) => {
+            if in_range(*p) { vec![*p] } else { Vec::new() }
+        }
+        Segment::Range(a, b) => {
+            let hi = if *b == u32::MAX { total } else { (*b).min(total) };
+            let lo = *a;
+            if *a <= *b {
+                (lo..=hi).filter(|p| in_range(*p)).collect()
+            } else {
+                // Reversed ranges are legal QPDF (7-3 → 7,6,5,4,3).
+                let bottom = (*b).max(1);
+                let top = (*a).min(total);
+                (bottom..=top).rev().filter(|p| in_range(*p)).collect()
+            }
+        }
+        Segment::FromEnd(n) => {
+            let p = total.wrapping_add(1).wrapping_sub(*n);
+            if in_range(p) { vec![p] } else { Vec::new() }
+        }
+        Segment::RangeFromEnd(a, b) => {
+            let start = total as i64 + 1 - *a as i64;
+            let end = total as i64 + 1 - *b as i64;
+            let mut out = Vec::new();
+            let mut cur = start;
+            loop {
+                if (1..=total as i64).contains(&cur) {
+                    out.push(cur as u32);
+                }
+                if cur == end {
+                    break;
+                }
+                cur += if end > start { 1 } else { -1 };
+            }
+            out
+        }
+        Segment::Last => vec![total],
+        Segment::Exclude(inner) => expand_segment(inner, total),
+    }
+}
+
 fn validate_segment(seg: &Segment, n: u32) -> AppResult<()> {
     let bad = |s: &Segment| AppError::InvalidPageRange(format!("{s:?} out of range 1-{n}"));
     match seg {
@@ -148,6 +240,43 @@ mod tests {
     fn reversed_range_is_legal_qpdf_syntax() {
         // QPDF: 7-3 means pages 7,6,5,4,3 — parse must keep order.
         assert_eq!(PageRange::parse("7-3").unwrap().to_qpdf(), "7-3");
+    }
+
+    #[test]
+    fn expand_resolves_order_duplicates_and_last() {
+        assert_eq!(PageRange::parse("1-3,5").unwrap().expand(10), vec![1, 2, 3, 5]);
+        assert_eq!(PageRange::parse("1,1,2-3").unwrap().expand(10), vec![1, 1, 2, 3]);
+        assert_eq!(PageRange::parse("8-z").unwrap().expand(10), vec![8, 9, 10]);
+        assert_eq!(PageRange::parse("z").unwrap().expand(10), vec![10]);
+        assert_eq!(PageRange::parse("").unwrap().expand(3), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn expand_handles_reversed_from_end_and_excludes() {
+        assert_eq!(PageRange::parse("7-3").unwrap().expand(10), vec![7, 6, 5, 4, 3]);
+        assert_eq!(PageRange::parse("r2").unwrap().expand(10), vec![9]);
+        assert_eq!(PageRange::parse("r3-r1").unwrap().expand(10), vec![8, 9, 10]);
+        assert_eq!(PageRange::parse("1-z,x4").unwrap().expand(5), vec![1, 2, 3, 5]);
+        assert_eq!(PageRange::parse("x5,1-z").unwrap().expand(5), vec![1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn expand_clamps_to_known_total() {
+        assert_eq!(PageRange::parse("9-20").unwrap().expand(10), vec![9, 10]);
+        assert_eq!(PageRange::parse("99").unwrap().expand(10), Vec::<u32>::new());
+        assert_eq!(PageRange::parse("r99").unwrap().expand(10), Vec::<u32>::new());
+        assert_eq!(PageRange::parse("1-3").unwrap().expand(0), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn render_pages_compacts_consecutive_runs() {
+        assert_eq!(PageRange::render_pages(&[]), "");
+        assert_eq!(PageRange::render_pages(&[5]), "5");
+        assert_eq!(PageRange::render_pages(&[1, 2, 3, 5]), "1-3,5");
+        assert_eq!(PageRange::render_pages(&[3, 1, 2]), "3,1-2");
+        assert_eq!(PageRange::render_pages(&[7, 6, 5]), "7,6,5");
+        assert_eq!(PageRange::render_pages(&[1, 1, 2]), "1,1-2");
+        assert_eq!(PageRange::render_pages(&[1, 3, 5, 6, 7, 9]), "1,3,5-7,9");
     }
 
     #[test]

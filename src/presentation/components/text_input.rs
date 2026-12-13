@@ -1,22 +1,24 @@
 use std::ops::Range;
 
 use gpui_kit::{
-    actions, div, fill, point, prelude::*, px, rgb, size, App, Bounds, Context, Element,
-    ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId,
-    LayoutId, MouseButton, MouseDownEvent, PaintQuad, Pixels, Point, Render, SharedString,
-    ShapedLine, Style, TextAlign, TextRun, UTF16Selection, Window,
+    actions, div, fill, point, prelude::*, px, rgb, size, App, Bounds, ClipboardItem, Context,
+    Element, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable,
+    GlobalElementId, LayoutId, MouseButton, MouseDownEvent, PaintQuad, Pixels, Point, Render,
+    SharedString, ShapedLine, Style, TextAlign, TextRun, UTF16Selection, Window,
 };
 
 use crate::presentation::theme::Theme;
 
 actions!(
     text_input,
-    [Backspace, Delete, Left, Right, Home, End, Paste]
+    [Backspace, Delete, Left, Right, Home, End, Paste, SelectAll, Copy, Cut]
 );
 
 /// Minimal single-line text input (GPUI 0.3 ships no widget; based on the
 /// official `input` example, trimmed).
-/// shortcut: cursor-only selection, char (not grapheme) boundaries, click-to-end.
+/// shortcut: select-all is keyboard-only (no painted highlight, no drag
+/// selection), char (not grapheme) boundaries, click-to-end. Masked fields
+/// never copy/cut to the clipboard.
 enum Placeholder {
     Text(SharedString),
     /// Resolved at render time so language switches update it live.
@@ -28,6 +30,8 @@ pub struct TextInput {
     content: String,
     placeholder: Placeholder,
     cursor: usize,
+    /// Whole content selected via Ctrl+A (cleared by cursor movement).
+    select_all: bool,
     masked: bool,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
@@ -54,6 +58,7 @@ impl TextInput {
             content: initial.to_string(),
             placeholder: Placeholder::Localized(en, ar),
             cursor: initial.len(),
+            select_all: false,
             masked,
             last_layout: None,
             last_bounds: None,
@@ -66,6 +71,7 @@ impl TextInput {
             content: initial.to_string(),
             placeholder: Placeholder::Text(placeholder.into()),
             cursor: initial.len(),
+            select_all: false,
             masked,
             last_layout: None,
             last_bounds: None,
@@ -89,9 +95,28 @@ impl TextInput {
         &self.focus_handle
     }
 
+    /// Replace the whole content programmatically (chips, prefilled fields).
+    pub fn set_content(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.content = text.to_string();
+        self.select_all = false;
+        self.cursor = self.content.len();
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.notify();
+    }
+
+    /// Like `set_content` but without a Window (async prefill completions):
+    /// skips the IME notification, which only matters for live typing.
+    pub fn set_content_no_window(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.content = text.to_string();
+        self.select_all = false;
+        self.cursor = self.content.len();
+        cx.notify();
+    }
+
     pub fn clear(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.content.clear();
         self.cursor = 0;
+        self.select_all = false;
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
     }
@@ -130,8 +155,17 @@ impl TextInput {
         cx.notify();
     }
 
+    fn clear_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.content.clear();
+        self.select_all = false;
+        self.set_cursor(0, window, cx);
+        window.notify_text_input_changed(&self.focus_handle);
+    }
+
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
-        if self.cursor > 0 {
+        if self.select_all {
+            self.clear_all(window, cx);
+        } else if self.cursor > 0 {
             let prev = self.prev_boundary(self.cursor);
             self.content.replace_range(prev..self.cursor, "");
             self.set_cursor(prev, window, cx);
@@ -140,7 +174,9 @@ impl TextInput {
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
-        if self.cursor < self.content.len() {
+        if self.select_all {
+            self.clear_all(window, cx);
+        } else if self.cursor < self.content.len() {
             let next = self.next_boundary(self.cursor);
             self.content.replace_range(self.cursor..next, "");
             window.notify_text_input_changed(&self.focus_handle);
@@ -149,22 +185,61 @@ impl TextInput {
     }
 
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_all = false;
         let p = self.prev_boundary(self.cursor);
         self.set_cursor(p, window, cx);
     }
 
     fn right(&mut self, _: &Right, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_all = false;
         let n = self.next_boundary(self.cursor);
         self.set_cursor(n, window, cx);
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_all = false;
         self.set_cursor(0, window, cx);
     }
 
     fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_all = false;
         let e = self.content.len();
         self.set_cursor(e, window, cx);
+    }
+
+    fn on_select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_all = true;
+        let e = self.content.len();
+        self.set_cursor(e, window, cx);
+    }
+
+    fn selected_text(&self) -> String {
+        if self.select_all {
+            self.content.clone()
+        } else {
+            String::new()
+        }
+    }
+
+    fn on_copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        // Masked inputs (passwords) never reach the clipboard.
+        if self.masked {
+            return;
+        }
+        let text = self.selected_text();
+        if !text.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn on_cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.masked {
+            return;
+        }
+        self.on_copy(&Copy, window, cx);
+        if self.select_all {
+            self.clear_all(window, cx);
+        }
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
@@ -173,10 +248,29 @@ impl TextInput {
         }
     }
 
-    fn on_mouse_down(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_all = false;
         window.focus(&self.focus_handle, cx);
-        let e = self.content.len();
-        self.set_cursor(e, window, cx);
+        let mut target = self.content.len();
+        if !self.content.is_empty() {
+            if let (Some(bounds), Some(line)) = (self.last_bounds, self.last_layout.as_ref()) {
+                if let Some(lp) = bounds.localize(&event.position) {
+                    let idx = line.closest_index_for_x(lp.x);
+                    if self.masked {
+                        let chars = idx / '•'.len_utf8();
+                        target = self
+                            .content
+                            .char_indices()
+                            .nth(chars)
+                            .map(|(i, _)| i)
+                            .unwrap_or(self.content.len());
+                    } else if !crate::presentation::i18n::is_ar() || self.content.is_ascii() {
+                        target = idx.min(self.content.len());
+                    }
+                }
+            }
+        }
+        self.set_cursor(target, window, cx);
     }
 
     fn offset_from_utf16(&self, offset: usize) -> usize {
@@ -212,11 +306,18 @@ impl EntityInputHandler for TextInput {
     }
 
     fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        if self.select_all {
+            let end = self.offset_to_utf16(self.content.len());
+            return Some(UTF16Selection { range: 0..end, reversed: false });
+        }
         let c = self.offset_to_utf16(self.cursor);
         Some(UTF16Selection { range: c..c, reversed: false })
     }
 
     fn set_selected_text_range(&mut self, range_utf16: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_all = range_utf16.start == 0
+            && range_utf16.end >= self.offset_to_utf16(self.content.len())
+            && !self.content.is_empty();
         let c = self.offset_from_utf16(range_utf16.end);
         self.set_cursor(c, window, cx);
     }
@@ -232,6 +333,11 @@ impl EntityInputHandler for TextInput {
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {}
 
     fn replace_text_in_range(&mut self, _: Option<Range<usize>>, new_text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.select_all {
+            self.content.clear();
+            self.cursor = 0;
+            self.select_all = false;
+        }
         self.content.replace_range(self.cursor..self.cursor, new_text);
         self.cursor += new_text.len();
         window.notify_text_input_changed(&self.focus_handle);
@@ -344,14 +450,18 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::on_select_all))
+            .on_action(cx.listener(Self::on_copy))
+            .on_action(cx.listener(Self::on_cut))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .cursor(gpui_kit::CursorStyle::IBeam)
-            .bg(rgb(Theme::panel_bg()))
+            .bg(rgb(Theme::input_bg()))
             .border_1()
-            .border_color(rgb(if focused { Theme::accent() } else { Theme::border() }))
+            .border_color(rgb(if focused { Theme::accent() } else { Theme::border_strong() }))
             .rounded_md()
             .px_3()
-            .py_3()
+            .py(px(9.0))
+            .text_sm()
             .child(TextElement { input: cx.entity() })
     }
 }

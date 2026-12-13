@@ -1,18 +1,129 @@
 use std::sync::RwLock;
 
-use gpui_kit::{div, rgb, Styled};
+use gpui_kit::{div, rgb, rgba, Styled};
 
 static DARK: RwLock<bool> = RwLock::new(true);
+static REDUCE_MOTION: RwLock<bool> = RwLock::new(false);
 static ACCENT_OVERRIDE: RwLock<Option<u32>> = RwLock::new(None);
-static FOLLOW_SYSTEM_ACCENT: RwLock<bool> = RwLock::new(false);
+static ACCENT_PRESET: RwLock<AccentPreset> = RwLock::new(AccentPreset::Violet);
 
-/// Premium theme tokens. Presentation-only; domain never sees these.
-/// Values switch live between dark (default) and light.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccentPreset {
+    Violet,
+    Blue,
+    Emerald,
+    Amber,
+    Rose,
+    System,
+}
+
+impl AccentPreset {
+    pub const ALL: [Self; 6] = [
+        Self::Violet,
+        Self::Blue,
+        Self::Emerald,
+        Self::Amber,
+        Self::Rose,
+        Self::System,
+    ];
+
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "blue" => Self::Blue,
+            "emerald" => Self::Emerald,
+            "amber" => Self::Amber,
+            "rose" => Self::Rose,
+            "system" => Self::System,
+            _ => Self::Violet,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Violet => "violet",
+            Self::Blue => "blue",
+            Self::Emerald => "emerald",
+            Self::Amber => "amber",
+            Self::Rose => "rose",
+            Self::System => "system",
+        }
+    }
+
+    pub fn swatch(self) -> u32 {
+        match self {
+            Self::Violet => 0x7c5cff,
+            Self::Blue => 0x3b82f6,
+            Self::Emerald => 0x10b981,
+            Self::Amber => 0xf59e0b,
+            Self::Rose => 0xf43f5e,
+            Self::System => ACCENT_OVERRIDE.read().unwrap().unwrap_or(0x7c5cff),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AccentPreset, Theme};
+
+    fn lum(hex: u32) -> f64 {
+        let f = |c: u32| -> f64 {
+            let c = ((hex >> c) & 0xff) as f64 / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * f(16) + 0.7152 * f(8) + 0.0722 * f(0)
+    }
+    fn cr(a: u32, b: u32) -> f64 {
+        let (hi, lo) = (lum(a).max(lum(b)), lum(a).min(lum(b)));
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn text_and_primary_button_contrast_is_wcag_aa() {
+        for dark in [true, false] {
+            Theme::set_dark(dark);
+            for (what, fg, bg) in [
+                ("text/panel", Theme::text(), Theme::panel_bg()),
+                ("muted/panel", Theme::text_muted(), Theme::panel_bg()),
+                ("dim/panel", Theme::text_dim(), Theme::panel_bg()),
+                ("dim/control", Theme::text_dim(), Theme::control_bg()),
+                ("muted/control", Theme::text_muted(), Theme::control_bg()),
+            ] {
+                assert!(cr(fg, bg) >= 4.5, "{what} dark={dark}: {:.2}", cr(fg, bg));
+            }
+            for preset in [AccentPreset::Violet, AccentPreset::Blue, AccentPreset::Emerald, AccentPreset::Amber, AccentPreset::Rose] {
+                Theme::set_accent_preset(preset);
+                let r = cr(Theme::on_accent(), Theme::accent());
+                assert!(r >= 4.5, "on_accent/{preset:?} dark={dark}: {r:.2}");
+            }
+        }
+        Theme::set_dark(true);
+        Theme::set_accent_preset(AccentPreset::Violet);
+    }
+
+    #[test]
+    fn parses_windows_light_theme_value() {
+        let reg_out = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\n    AppsUseLightTheme    REG_DWORD    0x1\n";
+        assert_eq!(Theme::parse_light_theme_value(reg_out), Some(false));
+        assert_eq!(Theme::parse_light_theme_value(reg_out.replace("0x1", "0x0").as_str()), Some(true));
+        assert_eq!(Theme::parse_light_theme_value("garbage"), None);
+    }
+}
+
+/// Layered design tokens for dark and light modes.
+/// Presentation-only; domain and application layers never depend on Theme.
 pub struct Theme;
 
 impl Theme {
     pub fn set_dark(dark: bool) {
         *DARK.write().unwrap() = dark;
+    }
+
+    pub fn set_reduce_motion(reduce: bool) {
+        *REDUCE_MOTION.write().unwrap() = reduce;
+    }
+
+    pub fn reduce_motion() -> bool {
+        *REDUCE_MOTION.read().unwrap()
     }
 
     pub fn is_dark() -> bool {
@@ -23,33 +134,64 @@ impl Theme {
         if Self::is_dark() { dark } else { light }
     }
 
+    /// Deep app canvas background.
     pub fn bg() -> u32 {
-        Self::pick(0x0e0e13, 0xf2f2f6)
+        Self::pick(0x0b0c10, 0xf3f5f9)
     }
+
+    /// Sidebar & titlebar chrome surface.
     pub fn sidebar_bg() -> u32 {
-        Self::pick(0x17171d, 0xe7e7ef)
+        Self::pick(0x12141c, 0xe8ebf2)
     }
+
+    /// Primary elevated card / panel surface.
     pub fn panel_bg() -> u32 {
-        Self::pick(0x22222d, 0xffffff)
+        Self::pick(0x191b26, 0xffffff)
     }
+
+    /// Interactive control fill (unselected buttons, segmented options, chips).
+    pub fn control_bg() -> u32 {
+        Self::pick(0x222534, 0xedf0f6)
+    }
+
+    /// Recessed input surface so inputs are clearly distinct from cards and buttons.
+    pub fn input_bg() -> u32 {
+        Self::pick(0x101219, 0xf8f9fc)
+    }
+
+    /// Subtle hover fill for neutral surfaces.
+    pub fn hover_bg() -> u32 {
+        Self::pick(0x2b2f42, 0xe2e6f0)
+    }
+
+    /// Subtle structural border for cards and dividers.
     pub fn border() -> u32 {
-        Self::pick(0x343442, 0xd9d9e4)
+        Self::pick(0x2a2d3e, 0xdbe0ea)
     }
-    pub fn accent() -> u32 {
-        if *FOLLOW_SYSTEM_ACCENT.read().unwrap() {
-            if let Some(c) = *ACCENT_OVERRIDE.read().unwrap() {
-                return c;
-            }
-        }
-        Self::pick(0x7c5cff, 0x6a4cff)
+
+    /// Higher-contrast border for inputs and interactive buttons.
+    pub fn border_strong() -> u32 {
+        Self::pick(0x3a3f56, 0xc3cbd9)
+    }
+
+    pub fn set_accent_preset(preset: AccentPreset) {
+        *ACCENT_PRESET.write().unwrap() = preset;
+    }
+
+    pub fn accent_preset() -> AccentPreset {
+        *ACCENT_PRESET.read().unwrap()
     }
 
     pub fn set_follow_system_accent(follow: bool) {
-        *FOLLOW_SYSTEM_ACCENT.write().unwrap() = follow;
+        if follow {
+            Self::set_accent_preset(AccentPreset::System);
+        } else if Self::accent_preset() == AccentPreset::System {
+            Self::set_accent_preset(AccentPreset::Violet);
+        }
     }
 
     pub fn follows_system_accent() -> bool {
-        *FOLLOW_SYSTEM_ACCENT.read().unwrap()
+        Self::accent_preset() == AccentPreset::System
     }
 
     /// Override the accent (e.g. from the Windows system accent color).
@@ -58,74 +200,200 @@ impl Theme {
     }
 
     /// Read the Windows accent color from the registry (best-effort).
+    /// Windows DWM stores `AccentColor` as `0xAABBGGRR`, so swap R and B.
     #[cfg(windows)]
     pub fn detect_system_accent() -> Option<u32> {
-        let out = std::process::Command::new("reg")
-            .args([
-                "query",
-                r"HKCU\Software\Microsoft\Windows\DWM",
-                "/v",
-                "AccentColor",
-            ])
-            .output()
-            .ok()?;
+        let mut cmd = std::process::Command::new("reg");
+        cmd.args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\DWM",
+            "/v",
+            "AccentColor",
+        ]);
+        // CREATE_NO_WINDOW: reg.exe is a console app; keep its console hidden.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let out = cmd.output().ok()?;
         let text = String::from_utf8_lossy(&out.stdout);
         for tok in text.split_whitespace() {
             if tok.len() == 10 && tok.starts_with("0x") {
                 if let Ok(v) = u32::from_str_radix(&tok[2..], 16) {
-                    return Some(v & 0x00FF_FFFF);
+                    let r = v & 0xff;
+                    let g = (v >> 8) & 0xff;
+                    let b = (v >> 16) & 0xff;
+                    return Some((r << 16) | (g << 8) | b);
                 }
             }
         }
         None
     }
+
+    /// Windows light/dark mode from `AppsUseLightTheme` (1 = light).
+    /// `Some(true)` means dark mode is preferred. Pure parse for tests.
+    pub fn parse_light_theme_value(text: &str) -> Option<bool> {
+        let tok = text.split_whitespace().last()?;
+        let v: i64 = match tok.strip_prefix("0x") {
+            Some(hex) => i64::from_str_radix(hex, 16).ok()?,
+            None => tok.parse().ok()?,
+        };
+        Some(v == 0)
+    }
+
+    /// Best-effort current Windows theme: `Some(true)` = dark preferred.
+    #[cfg(windows)]
+    pub fn detect_system_dark() -> Option<bool> {
+        let mut cmd = std::process::Command::new("reg");
+        cmd.args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "/v",
+            "AppsUseLightTheme",
+        ]);
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+        let out = cmd.output().ok()?;
+        Self::parse_light_theme_value(&String::from_utf8_lossy(&out.stdout))
+    }
+
+    #[cfg(not(windows))]
+    pub fn detect_system_dark() -> Option<bool> {
+        None
+    }
+
+    pub fn accent() -> u32 {
+        match Self::accent_preset() {
+            AccentPreset::Violet => Self::pick(0x7c5cff, 0x6344f5),
+            AccentPreset::Blue => Self::pick(0x3b82f6, 0x2563eb),
+            AccentPreset::Emerald => Self::pick(0x10b981, 0x059669),
+            AccentPreset::Amber => Self::pick(0xf59e0b, 0xd97706),
+            AccentPreset::Rose => Self::pick(0xf43f5e, 0xe11d48),
+            AccentPreset::System => ACCENT_OVERRIDE
+                .read()
+                .unwrap()
+                .unwrap_or_else(|| Self::pick(0x7c5cff, 0x6344f5)),
+        }
+    }
+
+    /// Asset path of the logo recolored to the current accent (see
+    /// `themed_logo_svg` in main.rs). Changes with the accent preset and
+    /// with dark/light, so the logo always matches the UI.
+    pub fn logo_path() -> String {
+        format!("logo-{:06x}.svg", Self::accent())
+    }
+
     pub fn accent_hover() -> u32 {
-        Self::pick(0x8f74ff, 0x5a3df0)
+        let base = Self::accent();
+        if Self::is_dark() {
+            Self::shift(base, 22)
+        } else {
+            Self::shift(base, -18)
+        }
     }
-    pub fn hover_bg() -> u32 {
-        Self::pick(0x2c2c3a, 0xe4e4f0)
+
+    fn shift(color: u32, delta: i32) -> u32 {
+        let ch = |shift: u32| -> u32 {
+            let v = ((color >> shift) & 0xff) as i32 + delta;
+            v.clamp(0, 255) as u32
+        };
+        (ch(16) << 16) | (ch(8) << 8) | ch(0)
     }
-    /// Accent color at ~18% alpha (gpui rgba is RRGGBBAA) for selected tiles.
+
+    /// Apply an alpha byte (`0x00..=0xff`) to a `0xRRGGBB` color for `rgba()`.
+    pub fn with_alpha(color: u32, alpha: u8) -> u32 {
+        (color << 8) | (alpha as u32)
+    }
+
+    /// Accent color at ~18% alpha for selected tiles and icon badges.
     pub fn accent_tint() -> u32 {
-        (Self::accent() << 8) | 0x2e
+        Self::with_alpha(Self::accent(), 0x2e)
     }
 
     /// Accent color at ~8% alpha for subtle large-area tints (drop zones).
     pub fn accent_tint_soft() -> u32 {
-        (Self::accent() << 8) | 0x14
+        Self::with_alpha(Self::accent(), 0x14)
     }
+
     pub fn success() -> u32 {
-        0x46a758
+        Self::pick(0x30c46c, 0x189e4e)
     }
     pub fn warning() -> u32 {
-        0xf5b83d
+        Self::pick(0xf5b83d, 0xd98a00)
     }
     pub fn error() -> u32 {
-        0xe5484d
+        Self::pick(0xf05258, 0xd93036)
     }
+    pub fn info() -> u32 {
+        Self::pick(0x38bdf8, 0x0284c7)
+    }
+
+    pub fn success_tint() -> u32 {
+        Self::with_alpha(Self::success(), Self::pick_alpha(0x1f, 0x18))
+    }
+    pub fn warning_tint() -> u32 {
+        Self::with_alpha(Self::warning(), Self::pick_alpha(0x22, 0x1a))
+    }
+    pub fn error_tint() -> u32 {
+        Self::with_alpha(Self::error(), Self::pick_alpha(0x20, 0x18))
+    }
+    pub fn info_tint() -> u32 {
+        Self::with_alpha(Self::info(), Self::pick_alpha(0x1e, 0x16))
+    }
+
+    fn pick_alpha(dark: u8, light: u8) -> u8 {
+        if Self::is_dark() { dark } else { light }
+    }
+
     pub fn text() -> u32 {
-        Self::pick(0xf2f2f7, 0x17171f)
+        Self::pick(0xf3f4f9, 0x14161f)
     }
     pub fn text_muted() -> u32 {
-        Self::pick(0xa8a8bc, 0x5f5f73)
+        Self::pick(0x9ca1b6, 0x596075)
+    }
+    pub fn text_dim() -> u32 {
+        // Calibrated for WCAG AA (>=4.5) on panel/control in both modes
+        // (see contrast test below); keep dimmer than text_muted.
+        Self::pick(0x8b92a8, 0x626a7f)
+    }
+
+    /// Standard field widths: short numeric, standard (passwords/ranges), wide (names/paths).
+    pub const FIELD_SHORT: f32 = 180.0;
+    pub const FIELD_STD: f32 = 340.0;
+    pub const FIELD_WIDE: f32 = 420.0;
+
+    /// Foreground that stays readable on `accent()` (white or black,
+    /// whichever contrasts more; the better of the two is always >= 4.5:1).
+    pub fn on_accent() -> u32 {
+        fn lum(hex: u32) -> f64 {
+            let f = |shift: u32| -> f64 {
+                let c = ((hex >> shift) & 0xff) as f64 / 255.0;
+                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * f(16) + 0.7152 * f(8) + 0.0722 * f(0)
+        }
+        let bg = lum(Self::accent());
+        let white = 1.05 / (bg + 0.05);
+        let dark = (bg + 0.05) / 0.05;
+        if white >= dark { 0xffffff } else { 0x000000 }
     }
 
     pub fn app_bg() -> gpui_kit::Div {
-        // Transparent root lets the Windows 11 Mica backdrop show through in
-        // dark mode; in light mode Mica follows the system (possibly dark),
-        // so use a solid light background to match the theme.
+        // Keep a subtle tinted canvas in dark mode for consistent card contrast
+        // while still letting Windows 11 Mica softly breathe underneath.
         if Self::is_dark() {
-            div().size_full()
+            div().bg(rgba(Self::with_alpha(Self::bg(), 0xe8))).size_full()
         } else {
             div().bg(rgb(Self::bg())).size_full()
         }
     }
 
-    /// Standard bordered content panel used by every tool's status area.
+    /// Standard bordered content card used across tool views.
     pub fn panel() -> gpui_kit::Div {
         div()
             .p_5()
-            .rounded_md()
+            .rounded_lg()
             .bg(rgb(Self::panel_bg()))
             .border_1()
             .border_color(rgb(Self::border()))

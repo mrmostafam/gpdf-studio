@@ -14,7 +14,7 @@ use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::{file_row_id, picked_file_card};
 use crate::presentation::components::text_input::TextInput;
 use crate::presentation::components::ui::{
-    field_label, rtl_row, section_card, status_error, status_idle, status_running, status_success,
+    field_label, rtl_row, section_card, status_error, status_idle, status_success,
 };
 use crate::presentation::i18n;
 use crate::presentation::theme::Theme;
@@ -23,6 +23,7 @@ enum Status {
     Idle,
     Running,
     Done { message: String, reveal: Option<PathBuf> },
+    BatchDone { done: usize, failed: usize, first_error: Option<String> },
     Failed { message: String, details: Option<String> },
 }
 
@@ -30,6 +31,7 @@ enum Status {
 pub struct AttachmentsView {
     engine: EngineHandle,
     picked: Option<PathBuf>,
+    extra_files: Vec<PathBuf>,
     attach_file: Option<PathBuf>,
     output: Option<PathBuf>,
     filename_input: Entity<TextInput>,
@@ -47,6 +49,7 @@ impl AttachmentsView {
         Self {
             engine,
             picked: None,
+            extra_files: Vec::new(),
             attach_file: None,
             output: None,
             filename_input: cx.new(|cx| TextInput::new_localized(cx, "Displayed name (blank = file name)", "الاسم المعروض (فارغ = اسم الملف)", false)),
@@ -61,8 +64,20 @@ impl AttachmentsView {
     }
 
     pub fn set_picked(&mut self, path: PathBuf) {
-        self.picked = Some(path);
-        self.entries.clear();
+        self.add_files(vec![path]);
+    }
+
+    pub fn add_files(&mut self, files: Vec<PathBuf>) {
+        for path in files {
+            if self.picked.is_none() {
+                crate::presentation::components::ui::on_picked(&mut self.output, &path, "with-attachment");
+                self.picked = Some(path);
+                self.entries.clear();
+            } else if self.picked.as_deref() != Some(path.as_path()) && !self.extra_files.contains(&path) {
+                crate::presentation::components::ui::record_recent(&path);
+                self.extra_files.push(path);
+            }
+        }
         self.status = Status::Idle;
     }
 
@@ -161,8 +176,8 @@ impl AttachmentsView {
                                         },
                                     };
                                     match &v.status {
-                                        Status::Done { .. } => crate::presentation::shell::toast(i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true),
-                                        Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false),
+                                        Status::Done { .. } => { crate::presentation::components::ui::record_history("Attachments", v.picked.as_deref(), None, true); crate::presentation::shell::toast(cx, i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true) }
+                                        Status::Failed { message, .. } => { crate::presentation::components::ui::record_history("Attachments", v.picked.as_deref(), None, false); crate::presentation::shell::toast(cx, message.clone(), false) }
                                         _ => {}
                                     }
                                     v.task = None;
@@ -182,13 +197,34 @@ impl AttachmentsView {
                 "Pick a PDF and a file to embed, choose output, then click Add Attachment. Use List to inspect embedded files.",
                 "اختر PDF وملفًا للتضمين وملف إخراج ثم اضغط إضافة مرفق. استخدم عرض المرفقات لرؤية الملفات المضمّنة.",
             )),
-            Status::Running => status_running(i18n::tr("Processing attachments…", "جارٍ معالجة المرفقات…")),
+            Status::Running => {
+                let entity = cx.entity();
+                crate::presentation::components::ui::status_running_cancel(
+                    i18n::tr("Processing attachments…", "جارٍ معالجة المرفقات…"),
+                    "attachments-cancel",
+                    move |_, _, cx| {
+                        entity.update(cx, |v, cx| {
+                            if let Some(e) = v.engine.lock().unwrap().as_ref() {
+                                crate::application::PdfEngine::request_cancel(&**e);
+                            }
+                            cx.notify();
+                        });
+                    },
+                )
+            }
             Status::Done { message, reveal } => status_success(
                 "att",
                 message.clone(),
                 None,
                 reveal.clone(),
             ),
+            Status::BatchDone { done, failed, first_error } => {
+                if *failed == 0 {
+                    status_success("att", i18n::tr("Batch complete", "اكتملت الدفعة"), Some(format!("{done} {}", i18n::tr("files done", "ملفات تمت"))), None)
+                } else {
+                    status_error("att", first_error.clone().unwrap_or_else(|| i18n::tr("Some files failed", "فشلت بعض الملفات")), Some(format!("{done} done, {failed} failed")), false, None)
+                }
+            }
             Status::Failed { message, details } => {
                 let entity = cx.entity();
                 let show = self.show_details;
@@ -221,6 +257,7 @@ impl Render for AttachmentsView {
         let copy_src_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
         let picked = self.picked.clone();
+        let extra_files = self.extra_files.clone();
         let picked_add = picked.clone();
         let engine_add = engine.clone();
         let entity_add = entity.clone();
@@ -342,8 +379,8 @@ impl Render for AttachmentsView {
                                             },
                                         };
                                         match &v.status {
-                                            Status::Done { .. } => crate::presentation::shell::toast(i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true),
-                                            Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false),
+                                            Status::Done { .. } => { crate::presentation::components::ui::record_history("Attachments", v.picked.as_deref(), None, true); crate::presentation::shell::toast(cx, i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true) }
+                                            Status::Failed { message, .. } => { crate::presentation::components::ui::record_history("Attachments", v.picked.as_deref(), None, false); crate::presentation::shell::toast(cx, message.clone(), false) }
                                             _ => {}
                                         }
                                         v.task = None;
@@ -395,6 +432,7 @@ impl Render for AttachmentsView {
                     move |_, _, cx| {
                         clear_entity.update(cx, |v, cx| {
                             v.picked = None;
+                            v.extra_files.clear();
                             v.entries.clear();
                             v.status = Status::Idle;
                             cx.notify();
@@ -461,6 +499,37 @@ impl Render for AttachmentsView {
                             };
                             let fname = if fname.is_empty() { None } else { Some(fname) };
                             let desc = if desc.is_empty() { None } else { Some(desc) };
+                            let all_files: Vec<PathBuf> = picked_add.iter().cloned().chain(extra_files.iter().cloned()).collect();
+                            if all_files.len() > 1 {
+                                let work = cx.background_executor().spawn(async move {
+                                    crate::presentation::components::ui::run_batch("Attachments", &all_files, "with-attachment", |input, output| {
+                                        add_attachment(engine.as_ref(), input, &file, fname.clone(), desc.clone(), output).map(|_| ())
+                                    })
+                                });
+                                let e2 = entity_add.clone();
+                                entity_add.update(cx, |v, cx| {
+                                    v.status = Status::Running;
+                                    v.show_details = false;
+                                    v.task = Some(cx.spawn(async move |_, cx| {
+                                        let outcome = work.await;
+                                        cx.update(|cx| {
+                                            e2.update(cx, |v, cx| {
+                                                let (done, failed) = (outcome.done, outcome.failed);
+                                                v.status = Status::BatchDone { done, failed, first_error: outcome.first_error.clone() };
+                                                if failed == 0 {
+                                                    crate::presentation::shell::toast(cx, i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true);
+                                                } else {
+                                                    crate::presentation::shell::toast(cx, outcome.first_error.clone().unwrap_or_else(|| i18n::tr("Some files failed", "فشلت بعض الملفات")), false);
+                                                }
+                                                v.task = None;
+                                                cx.notify();
+                                            });
+                                        });
+                                    }));
+                                    cx.notify();
+                                });
+                                return;
+                            }
                             let work = cx.background_executor().spawn(async move {
                                 add_attachment(engine.as_ref(), &pdf, &file, fname, desc, &output)
                                     .map(|r| r.output)
@@ -488,8 +557,8 @@ impl Render for AttachmentsView {
                                                 },
                                             };
                                             match &v.status {
-                                                Status::Done { .. } => crate::presentation::shell::toast(i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true),
-                                                Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false),
+                                                Status::Done { .. } => { crate::presentation::components::ui::record_history("Attachments", v.picked.as_deref(), None, true); crate::presentation::shell::toast(cx, i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true) }
+                                                Status::Failed { message, .. } => { crate::presentation::components::ui::record_history("Attachments", v.picked.as_deref(), None, false); crate::presentation::shell::toast(cx, message.clone(), false) }
                                                 _ => {}
                                             }
                                             v.task = None;
@@ -550,8 +619,8 @@ impl Render for AttachmentsView {
                                                 },
                                             };
                                             match &v.status {
-                                                Status::Done { .. } => crate::presentation::shell::toast(i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true),
-                                                Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false),
+                                                Status::Done { .. } => { crate::presentation::components::ui::record_history("Attachments", v.picked.as_deref(), None, true); crate::presentation::shell::toast(cx, i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true) }
+                                                Status::Failed { message, .. } => { crate::presentation::components::ui::record_history("Attachments", v.picked.as_deref(), None, false); crate::presentation::shell::toast(cx, message.clone(), false) }
                                                 _ => {}
                                             }
                                             v.task = None;
@@ -565,7 +634,12 @@ impl Render for AttachmentsView {
                     )),
             )
             .child(copy_card)
-            .child(self.status_panel(cx));
+            .when(!self.extra_files.is_empty(), |c| {
+            c.child(crate::presentation::components::ui::extra_file_rows(cx.entity(), &self.extra_files, "att", |v: &mut AttachmentsView, i| {
+                v.extra_files.remove(i);
+            }))
+        })
+        .child(self.status_panel(cx));
 
         if !entry_rows.is_empty() {
             root = root.child(

@@ -13,17 +13,12 @@ use crate::presentation::components::button::{action_button, button_with_icon, i
 use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::{file_row, format_bytes};
 use crate::presentation::components::ui::{
-    rtl_row, status_error, status_idle, status_running, status_success,
+    rtl_row,
 };
 use crate::presentation::i18n;
 use crate::presentation::theme::Theme;
 
-enum Status {
-    Idle,
-    Running,
-    Done(MergeReport),
-    Failed { message: String, details: Option<String> },
-}
+type Status = crate::presentation::components::ui::RunState<MergeReport>;
 
 /// Floating preview shown while dragging a file row.
 struct RowDragPreview {
@@ -74,7 +69,16 @@ impl MergeView {
     }
 
     pub fn add_files(&mut self, files: Vec<PathBuf>) {
+        for f in &files {
+            crate::presentation::components::ui::record_recent(f);
+        }
         self.files.extend(files);
+        if self.output.is_none() {
+            if let Some(first) = self.files.first() {
+                let first = first.clone();
+                crate::presentation::components::ui::on_picked(&mut self.output, &first, "merged");
+            }
+        }
         self.status = Status::Idle;
     }
 
@@ -180,7 +184,7 @@ impl MergeView {
                     ),
             )
             .when(!first, |r| {
-                r.child(icon_button(format!("up-{index}"), IconName::ArrowUp, false, move |_, _, cx| {
+                r.child(icon_button(format!("up-{index}"), IconName::ArrowUp, false, &i18n::tr("Move up", "انقل لأعلى"), move |_, _, cx| {
                     up_entity.update(cx, |v, cx| {
                         v.files.swap(index - 1, index);
                         cx.notify();
@@ -188,14 +192,14 @@ impl MergeView {
                 }))
             })
             .when(!last, |r| {
-                r.child(icon_button(format!("down-{index}"), IconName::ArrowDown, false, move |_, _, cx| {
+                r.child(icon_button(format!("down-{index}"), IconName::ArrowDown, false, &i18n::tr("Move down", "انقل لأسفل"), move |_, _, cx| {
                     down_entity.update(cx, |v, cx| {
                         v.files.swap(index, index + 1);
                         cx.notify();
                     });
                 }))
             })
-            .child(icon_button(format!("rm-{index}"), IconName::Trash, true, move |_, _, cx| {
+            .child(icon_button(format!("rm-{index}"), IconName::Trash, true, &i18n::tr("Remove", "إزالة"), move |_, _, cx| {
                 rm_entity.update(cx, |v, cx| {
                     v.files.remove(index);
                     cx.notify();
@@ -204,50 +208,40 @@ impl MergeView {
     }
 
     fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
-        match &self.status {
-            Status::Idle => status_idle(i18n::tr(
-                "Drag PDFs here or click Add PDFs, reorder as needed, choose an output file, then click Merge.",
-                "اسحب ملفات PDF هنا أو اضغط إضافة، رتّبها كما تريد، اختر ملف الإخراج، ثم اضغط دمج.",
-            )),
-            Status::Running => status_running(i18n::tr("Merging PDFs…", "جارٍ دمج الملفات…")),
-            Status::Done(report) => {
-                let pages = report
-                    .pages
-                    .map(|n| format!(" • {n} {}", i18n::tr("pages", "صفحات")))
-                    .unwrap_or_default();
-                let summary = format!(
-                    "{} {} → {}{}",
-                    report.input_count,
-                    i18n::tr("files", "ملفات"),
-                    report.output.display(),
-                    pages
-                );
-                status_success(
-                    "merge",
-                    i18n::tr("Merge complete", "اكتمل الدمج"),
-                    Some(summary),
-                    Some(report.output.clone()),
-                )
-            }
-            Status::Failed { message, details } => {
-                let entity = cx.entity();
-                let show = self.show_details;
-                status_error(
-                    "merge",
-                    message.clone(),
-                    details.clone(),
-                    show,
-                    details.as_ref().map(|_| {
-                        Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut Window, cx: &mut gpui_kit::App| {
-                            entity.update(cx, |v, cx| {
-                                v.show_details = !show;
-                                cx.notify();
-                            });
-                        }) as _
-                    }),
-                )
-            }
-        }
+        let entity = cx.entity();
+        let engine_handle = self.engine.clone();
+        let cancel_entity = entity.clone();
+        let toggle_entity = entity.clone();
+        let show = self.show_details;
+        let has_details = matches!(self.status, Status::Failed { details: Some(_), .. });
+        crate::presentation::components::ui::run_status_panel(
+            &self.status,
+            "merge",
+            &i18n::tr("Drag PDFs here or click Add PDFs, reorder as needed, choose an output file, then click Merge.", "اسحب ملفات PDF هنا أو اضغط إضافة، رتّبها كما تريد، اختر ملف الإخراج، ثم اضغط دمج."),
+            &i18n::tr("Merging PDFs…", "جارٍ دمج الملفات…"),
+            Some(("merge-cancel".to_string(), Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+                if let Some(e) = engine_handle.lock().unwrap().as_ref() {
+                    crate::application::PdfEngine::request_cancel(&**e);
+                }
+                cancel_entity.update(cx, |_, cx| cx.notify());
+            }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)),
+            |report| {
+                let pages = report.pages.map(|n| format!(" • {n} {}", i18n::tr("pages", "صفحات"))).unwrap_or_default();
+                let summary = format!("{} {} → {}{}", report.input_count, i18n::tr("files", "ملفات"), report.output.display(), pages);
+                (i18n::tr("Merge complete", "اكتمل الدمج"), summary, Some(report.output.clone()), Vec::new())
+            },
+            show,
+            if has_details {
+                Some(Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+                    toggle_entity.update(cx, |v, cx| {
+                        v.show_details = !show;
+                        cx.notify();
+                    });
+                }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)
+            } else {
+                None
+            },
+        )
     }
 }
 
@@ -413,8 +407,8 @@ impl Render for MergeView {
                                             },
                                         };
                                         match &v.status {
-                                            Status::Done(_) => crate::presentation::shell::toast(i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true),
-                                            Status::Failed { message, .. } => crate::presentation::shell::toast(message.clone(), false),
+                                            Status::Done(_) => { crate::presentation::components::ui::record_history_and_open("Merge PDF", v.files.first().map(|p| p.as_path()), v.output.as_deref()); crate::presentation::shell::toast(cx, i18n::tr("Operation completed successfully", "اكتملت العملية بنجاح"), true) }
+                                            Status::Failed { message, .. } => { crate::presentation::components::ui::record_history("Merge PDF", v.files.first().map(|p| p.as_path()), v.output.as_deref(), false); crate::presentation::shell::toast(cx, message.clone(), false) }
                                             _ => {}
                                         }
                                         v.task = None;

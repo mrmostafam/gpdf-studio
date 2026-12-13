@@ -1,0 +1,760 @@
+use std::path::{Path, PathBuf};
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::{
+    div, prelude::*, px, rgb, rgba, App, Entity, FontWeight, MouseButton, MouseUpEvent, Window,
+};
+
+use crate::infrastructure::config;
+use crate::infrastructure::platform::reveal_path;
+use crate::domain::page_range::PageRange;
+use crate::presentation::components::file_row::suggest_output;
+use crate::presentation::components::text_input::TextInput;
+use crate::domain::error::{AppError, AppResult};
+use crate::presentation::components::button::{button_with_icon, icon_button};
+use crate::presentation::i18n;
+use crate::presentation::theme::Theme;
+
+/// Remember `path` as recently opened (best-effort; load-modify-save so
+/// other settings fields are never clobbered).
+pub fn record_recent(path: &Path) {
+    let mut s = config::load();
+    config::push_recent(&mut s.recent_files, path.to_path_buf());
+    let _ = config::save(&s);
+}
+
+/// Remember one finished operation for the Home history list.
+pub fn record_history(tool: &str, input: Option<&Path>, output: Option<&Path>, ok: bool) {
+    record_history_inner(tool, input, output, ok, false);
+}
+
+/// Like `record_history` for a success, plus open the output file when the
+/// user enabled "Open output file after a successful operation".
+pub fn record_history_and_open(tool: &str, input: Option<&Path>, output: Option<&Path>) {
+    record_history_inner(tool, input, output, true, true);
+}
+
+fn record_history_inner(tool: &str, input: Option<&Path>, output: Option<&Path>, ok: bool, open: bool) {
+    let mut s = config::load();
+    let should_open = open && ok && s.open_output_after;
+    config::push_history(
+        &mut s.history,
+        config::HistoryEntry {
+            tool: tool.to_string(),
+            input: input.map(Path::to_path_buf),
+            output: output.map(Path::to_path_buf),
+            ok,
+        },
+    );
+    let _ = config::save(&s);
+    if should_open {
+        if let Some(out) = output {
+            if out.exists() {
+                crate::infrastructure::platform::open_path(out);
+            }
+        }
+    }
+}
+
+/// On picking an input file: record it as recent and, if no output was
+/// chosen yet, pre-fill the suggested output next to the input.
+pub fn on_picked(output: &mut Option<PathBuf>, path: &Path, suffix: &str) {
+    record_recent(path);
+    if output.is_none() {
+        *output = Some(suggest_output(path, suffix));
+    }
+}
+
+/// Live feedback line under a page-range field: parse/validation errors in
+/// red, otherwise a preview of the pages that will be selected.
+pub fn page_range_hint(text: &str, page_count: Option<u32>) -> gpui_kit::Div {
+    let trimmed = text.trim();
+    let (msg, color) = if trimmed.is_empty() {
+        let m = match page_count {
+            Some(n) => format!(
+                "{} {n} {}",
+                i18n::tr("Leave empty for all pages (", "اتركه فارغًا لكل الصفحات ("),
+                i18n::tr("total)", "صفحة)")
+            ),
+            None => i18n::tr("Leave empty for all pages.", "اتركه فارغًا لكل الصفحات."),
+        };
+        (m, Theme::text_muted())
+    } else {
+        match PageRange::parse(trimmed) {
+            Err(e) => (i18n::shape_if_ar(&e.user_message()), Theme::error()),
+            Ok(range) => match range.validate(page_count) {
+                Err(e) => (i18n::shape_if_ar(&e.user_message()), Theme::error()),
+                Ok(()) => match page_count {
+                    Some(n) => {
+                        let pages = range.expand(n);
+                        let preview: Vec<String> = pages.iter().take(12).map(|p| p.to_string()).collect();
+                        let mut s = format!("{} {}: {}", pages.len(), i18n::tr("page(s)", "صفحة"), preview.join(", "));
+                        if pages.len() > 12 {
+                            s.push_str(", …");
+                        }
+                        (i18n::shape_if_ar(&s), Theme::success())
+                    }
+                    None => (
+                        i18n::shape_if_ar(&format!("{}: {}", i18n::tr("Range", "النطاق"), range.to_qpdf())),
+                        Theme::text_muted(),
+                    ),
+                },
+            },
+        }
+    };
+    div().text_xs().text_color(rgb(color)).child(msg)
+}
+
+/// Quick-fill chips for a page-range field: All / Odd / Even. Odd and Even
+/// need a known page count (explicit lists, capped at 2000 pages).
+pub fn page_range_chips(
+    input: Entity<TextInput>,
+    page_count: Option<u32>,
+    id_prefix: &str,
+) -> gpui_kit::Div {
+    let odd_even = |start: u32| -> Option<String> {
+        let n = page_count.filter(|&n| (1..=2000).contains(&n))?;
+        if start > n {
+            return None;
+        }
+        Some(
+            (start..=n)
+                .step_by(2)
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+        )
+    };
+    let chip = |id: String, label: String, value: Option<String>| {
+        let enabled = value.is_some();
+        let mut c = div()
+            .id(id)
+            .px_2p5()
+            .py_1()
+            .rounded_full()
+            .border_1()
+            .border_color(rgb(if enabled {
+                Theme::border_strong()
+            } else {
+                Theme::border()
+            }))
+            .bg(rgb(Theme::control_bg()))
+            .text_xs()
+            .text_color(rgb(if enabled {
+                Theme::text()
+            } else {
+                Theme::text_dim()
+            }))
+            .cursor_pointer();
+        if let Some(value) = value {
+            let input = input.clone();
+            c = c
+                .hover(|s| s.border_color(rgb(Theme::accent())))
+                .on_click(move |_, window, cx| {
+                    let value = value.clone();
+                    input.update(cx, |v, cx| v.set_content(&value, window, cx));
+                });
+        }
+        c.child(label)
+    };
+    rtl_row()
+        .gap_2()
+        .items_center()
+        .child(chip(
+            format!("{id_prefix}-chip-all"),
+            i18n::tr("All pages", "كل الصفحات"),
+            Some("1-z".to_string()),
+        ))
+        .child(chip(
+            format!("{id_prefix}-chip-odd"),
+            i18n::tr("Odd pages", "الصفحات الفردية"),
+            odd_even(1),
+        ))
+        .child(chip(
+            format!("{id_prefix}-chip-even"),
+            i18n::tr("Even pages", "الصفحات الزوجية"),
+            odd_even(2),
+        ))
+}
+
+/// Outcome of processing several files with the same operation.
+#[derive(Debug, Clone, Default)]
+pub struct BatchOutcome {
+    pub done: usize,
+    pub failed: usize,
+    pub first_error: Option<String>,
+    pub cancelled: bool,
+}
+
+/// Run `work` for every file, writing `<stem>-<suffix>.pdf` next to each
+/// input. Failures are collected (not fatal) except cancellation, which
+/// stops the batch. Every file is recorded in the Home history.
+pub fn run_batch<F>(tool: &str, files: &[PathBuf], suffix: &str, work: F) -> BatchOutcome
+where
+    F: Fn(&Path, &Path) -> AppResult<()>,
+{
+    let mut outcome = BatchOutcome::default();
+    for input in files {
+        let dest = suggest_output(input, suffix);
+        match work(input, &dest) {
+            Ok(()) => {
+                outcome.done += 1;
+                record_history(tool, Some(input), Some(&dest), true);
+            }
+            Err(e) => {
+                outcome.failed += 1;
+                if outcome.first_error.is_none() {
+                    outcome.first_error = Some(i18n::shape_if_ar(&e.user_message()));
+                }
+                record_history(tool, Some(input), Some(&dest), false);
+                if matches!(e, AppError::Cancelled) {
+                    outcome.cancelled = true;
+                    break;
+                }
+            }
+        }
+    }
+    outcome
+}
+
+/// Rows for batch-extra files with a remove button each (`remove` edits the
+/// view's own Vec). Includes the batch output hint.
+pub fn extra_file_rows<T: 'static>(
+    entity: Entity<T>,
+    files: &[PathBuf],
+    id_prefix: &str,
+    remove: fn(&mut T, usize),
+) -> gpui_kit::Div {
+    let mut col = div().flex().flex_col().gap_2();
+    for (i, p) in files.iter().enumerate() {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let dir = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+        let e = entity.clone();
+        col = col.child(
+            div()
+                .px_3()
+                .py_2()
+                .rounded_lg()
+                .bg(rgb(Theme::panel_bg()))
+                .border_1()
+                .border_color(rgb(Theme::border()))
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(Icon::new(IconName::FileText).size(px(15.0)).text_color(rgb(Theme::accent())))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().text_sm().text_color(rgb(Theme::text())).child(i18n::shape_if_ar(&name)))
+                        .child(div().text_xs().text_color(rgb(Theme::text_dim())).child(i18n::shape_if_ar(&dir))),
+                )
+                .child(icon_button(format!("{id_prefix}-extra-{i}"), IconName::X, true, &i18n::tr("Remove", "إزالة"), move |_, _, cx| {
+                    e.update(cx, |v, cx| {
+                        remove(v, i);
+                        cx.notify();
+                    });
+                })),
+        );
+    }
+    col.child(
+        div()
+            .text_xs()
+            .text_color(rgb(Theme::text_muted()))
+            .child(i18n::tr(
+                "Batch: one output file is saved next to each input.",
+                "دفعة: يُحفظ ملف مخرج واحد بجانب كل ملف مدخل.",
+            )),
+    )
+}
+
+/// Persist a tool's last-used (non-sensitive) options for the next launch.
+pub fn save_last_options(tool: &str, value: serde_json::Value) {
+    let mut s = config::load();
+    s.last_options.insert(tool.to_string(), value);
+    let _ = config::save(&s);
+}
+
+/// Load a tool's saved options, if any.
+pub fn last_options(tool: &str) -> Option<serde_json::Value> {
+    config::load().last_options.get(tool).cloned()
+}
+
+/// Cache folder for a document's thumbnails (keyed by path + size + mtime).
+pub fn thumb_dir_for(input: &Path) -> PathBuf {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    input.hash(&mut h);
+    if let Ok(meta) = std::fs::metadata(input) {
+        meta.len().hash(&mut h);
+        if let Ok(t) = meta.modified() {
+            t.hash(&mut h);
+        }
+    }
+    std::env::temp_dir().join(format!("gpdf-thumbs-{:x}", h.finish()))
+}
+
+/// Generate page thumbnails for `input` in the background and hand them to
+/// `apply` on the UI thread (empty vec on any failure).
+pub fn spawn_thumbnails<T: 'static>(
+    cx: &mut gpui_kit::Context<T>,
+    entity: Entity<T>,
+    input: PathBuf,
+    count: u32,
+    apply: fn(&mut T, Vec<PathBuf>),
+) {
+    let dir = thumb_dir_for(&input);
+    cx.spawn(async move |_, cx| {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let thumbs = cx
+            .background_executor()
+            .spawn(async move {
+                crate::application::render_thumbnails(&input, count, &dir, &cancel)
+            })
+            .await;
+        let _ = cx.update(|cx| {
+            entity.update(cx, |v, cx| {
+                apply(v, thumbs.unwrap_or_default());
+                cx.notify();
+            });
+        });
+    })
+    .detach();
+}
+
+/// Clickable page-thumbnail grid. `selected` pages are highlighted;
+/// clicking toggles a page via `toggle`.
+pub fn thumbnail_grid<T: 'static>(
+    entity: Entity<T>,
+    thumbs: &[PathBuf],
+    selected: &[u32],
+    id_prefix: &str,
+    toggle: fn(&mut T, &mut gpui_kit::Context<T>, u32),
+) -> gpui_kit::Div {
+    let mut grid = div().flex().flex_wrap().gap_3();
+    for (i, path) in thumbs.iter().enumerate() {
+        let page = (i + 1) as u32;
+        let is_selected = selected.contains(&page);
+        let e = entity.clone();
+        grid = grid.child(
+            div()
+                .id(format!("{id_prefix}-thumb-{page}"))
+                .w(px(150.0))
+                .p_1p5()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .items_center()
+                .rounded_lg()
+                .bg(rgb(Theme::panel_bg()))
+                .border_1()
+                .border_color(rgb(if is_selected { Theme::accent() } else { Theme::border() }))
+                .cursor_pointer()
+                .hover(|s| s.border_color(rgb(Theme::accent())))
+                .on_click(move |_, _, cx| {
+                    e.update(cx, |v, cx| {
+                        toggle(v, cx, page);
+                        cx.notify();
+                    });
+                })
+                .child(
+                    // Pass the PathBuf directly: a String path like
+                    // "C:\..." is misread as a URI (scheme "c:") and never loads.
+                    gpui_kit::img(path.clone()).w(px(140.0)).h(px(160.0)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(if is_selected {
+                            gpui_kit::FontWeight::SEMIBOLD
+                        } else {
+                            gpui_kit::FontWeight::NORMAL
+                        })
+                        .text_color(rgb(if is_selected { Theme::accent() } else { Theme::text_muted() }))
+                        .child(format!("{} {page}", i18n::tr("Page", "صفحة"))),
+                ),
+        );
+    }
+    grid
+}
+
+/// Shared lifecycle state for tool views (replaces per-view Status enums).
+pub enum RunState<R> {
+    Idle,
+    Running,
+    Done(R),
+    BatchDone { done: usize, failed: usize, first_error: Option<String> },
+    Failed { message: String, details: Option<String> },
+}
+
+impl<R> RunState<R> {
+    pub fn is_running(&self) -> bool {
+        matches!(self, Self::Running)
+    }
+}
+
+/// Shared status panel for simple tools: idle hint, running banner (with
+/// optional Cancel), success (with optional extra lines), batch summary,
+/// and error with expandable details. `done_map` returns
+/// (title, subtitle, reveal path, extra text lines).
+#[allow(clippy::too_many_arguments)]
+pub fn run_status_panel<R>(
+    status: &RunState<R>,
+    id_prefix: &str,
+    idle: &str,
+    busy: &str,
+    cancel: Option<(String, Box<dyn Fn(&MouseUpEvent, &mut Window, &mut App) + 'static>)>,
+    done_map: impl Fn(&R) -> (String, String, Option<PathBuf>, Vec<String>),
+    show_details: bool,
+    toggle: Option<Box<dyn Fn(&MouseUpEvent, &mut Window, &mut App) + 'static>>,
+) -> gpui_kit::Div {
+    match status {
+        RunState::Idle => status_idle(idle.to_string()),
+        RunState::Running => match cancel {
+            Some((id, on_cancel)) => status_running_cancel(busy.to_string(), &id, move |e, w, cx| on_cancel(e, w, cx)),
+            None => status_running(busy.to_string()),
+        },
+        RunState::Done(report) => {
+            let (title, subtitle, reveal, extra) = done_map(report);
+            let mut panel = status_success(id_prefix, title, Some(subtitle), reveal);
+            for line in extra {
+                panel = panel.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(Theme::text_muted()))
+                        .child(line),
+                );
+            }
+            panel
+        }
+        RunState::BatchDone { done, failed, first_error } => {
+            if *failed == 0 {
+                status_success(
+                    id_prefix,
+                    i18n::tr("Batch complete", "اكتملت الدفعة"),
+                    Some(format!("{done} {}", i18n::tr("files done", "ملفات تمت"))),
+                    None,
+                )
+            } else {
+                status_error(
+                    id_prefix,
+                    first_error.clone().unwrap_or_else(|| i18n::tr("Some files failed", "فشلت بعض الملفات")),
+                    Some(format!("{done} done, {failed} failed")),
+                    false,
+                    None,
+                )
+            }
+        }
+        RunState::Failed { message, details } => {
+            status_error(id_prefix, message.clone(), details.clone(), show_details, toggle)
+        }
+    }
+}
+
+/// Flex row that automatically mirrors to `flex_row_reverse` in Arabic RTL.
+pub fn rtl_row() -> gpui_kit::Div {
+    div()
+        .flex()
+        .when(i18n::is_ar(), |d| d.flex_row_reverse())
+        .when(!i18n::is_ar(), |d| d.flex_row())
+}
+
+/// Consistent subtle field label.
+pub fn field_label(text: impl AsRef<str>) -> gpui_kit::Div {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(Theme::text_muted()))
+        .child(text.as_ref().to_string())
+}
+
+/// Titled card container for grouping tool options cleanly.
+pub fn section_card(title: impl AsRef<str>) -> gpui_kit::Div {
+    Theme::panel()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .pb_2()
+                .border_b_1()
+                .border_color(rgb(Theme::border()))
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(Theme::text()))
+                .child(title.as_ref().to_string()),
+        )
+}
+
+/// Key/value metadata row, RTL-aware.
+pub fn kv_row(label: impl AsRef<str>, value: impl Into<String>) -> gpui_kit::Div {
+    rtl_row()
+        .gap_3()
+        .py_1()
+        .items_center()
+        .child(
+            div()
+                .w(px(170.0))
+                .flex_none()
+                .text_sm()
+                .text_color(rgb(Theme::text_muted()))
+                .child(label.as_ref().to_string()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(Theme::text()))
+                .child(value.into()),
+        )
+}
+
+/// Calm idle guidance banner.
+pub fn status_idle(message: impl Into<String>) -> gpui_kit::Div {
+    Theme::panel().p_4().child(
+        rtl_row()
+            .gap_3()
+            .items_center()
+            .child(
+                div()
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .rounded_full()
+                    .bg(rgb(Theme::control_bg()))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_none()
+                    .child(Icon::new(IconName::Info).size(px(14.0)).text_color(rgb(Theme::text_muted()))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(rgb(Theme::text_muted()))
+                    .child(message.into()),
+            ),
+    )
+}
+
+/// Running / processing banner with accent tint.
+pub fn status_running(message: impl Into<String>) -> gpui_kit::Div {
+    div()
+        .p_4()
+        .rounded_lg()
+        .bg(rgba(Theme::info_tint()))
+        .border_1()
+        .border_color(rgba(Theme::with_alpha(Theme::info(), 0x66)))
+        .child(
+            rtl_row()
+                .gap_3()
+                .items_center()
+                .child(
+                    div()
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .rounded_full()
+                        .bg(rgba(Theme::with_alpha(Theme::info(), 0x2a)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_none()
+                        .child(Icon::new(IconName::Loader).size(px(15.0)).text_color(rgb(Theme::info()))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(Theme::text()))
+                        .child(message.into()),
+                ),
+        )
+}
+
+/// Running banner plus a Cancel button underneath (`on_cancel` fires on click).
+pub fn status_running_cancel(
+    message: impl Into<String>,
+    id: &str,
+    on_cancel: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
+) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(status_running(message))
+        .child(
+            rtl_row()
+                .gap_2()
+                .items_center()
+                .child(button_with_icon(
+                    id.to_string(),
+                    Icon::new(IconName::X),
+                    i18n::tr("Cancel", "إلغاء"),
+                    false,
+                    on_cancel,
+                )),
+        )
+}
+
+/// Success result banner with optional "Show in Folder" button when an output file/folder exists.
+pub fn status_success(
+    id_prefix: &str,
+    title: impl Into<String>,
+    subtitle: Option<String>,
+    reveal: Option<PathBuf>,
+) -> gpui_kit::Div {
+    let mut header = rtl_row()
+        .gap_3()
+        .items_center()
+        .child(
+            div()
+                .w(px(30.0))
+                .h(px(30.0))
+                .rounded_full()
+                .bg(rgba(Theme::with_alpha(Theme::success(), 0x2c)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_none()
+                .child(Icon::new(IconName::CircleCheck).size(px(16.0)).text_color(rgb(Theme::success()))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(Theme::success()))
+                        .child(title.into()),
+                )
+                .when_some(subtitle, |col, sub| {
+                    col.child(div().text_xs().text_color(rgb(Theme::text_muted())).child(sub))
+                }),
+        );
+
+    if let Some(target) = reveal {
+        header = header.child(button_with_icon(
+            format!("{id_prefix}-reveal"),
+            Icon::new(IconName::ExternalLink),
+            i18n::tr("Show in Folder", "عرض في المجلد"),
+            false,
+            move |_, _, _| reveal_path(&target),
+        ));
+    }
+
+    div()
+        .p_4()
+        .rounded_lg()
+        .bg(rgba(Theme::success_tint()))
+        .border_1()
+        .border_color(rgba(Theme::with_alpha(Theme::success(), 0x66)))
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(header)
+}
+
+/// Error banner with optional expandable technical details.
+pub fn status_error(
+    id_prefix: &str,
+    message: impl Into<String>,
+    details: Option<String>,
+    show_details: bool,
+    on_toggle_details: Option<Box<dyn Fn(&MouseUpEvent, &mut Window, &mut App) + 'static>>,
+) -> gpui_kit::Div {
+    let mut box_div = div()
+        .p_4()
+        .rounded_lg()
+        .bg(rgba(Theme::error_tint()))
+        .border_1()
+        .border_color(rgba(Theme::with_alpha(Theme::error(), 0x66)))
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            rtl_row()
+                .gap_3()
+                .items_center()
+                .child(
+                    div()
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .rounded_full()
+                        .bg(rgba(Theme::with_alpha(Theme::error(), 0x2c)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_none()
+                        .child(Icon::new(IconName::CircleX).size(px(16.0)).text_color(rgb(Theme::error()))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(Theme::error()))
+                        .child(message.into()),
+                ),
+        );
+
+    if let Some(d) = details {
+        if let Some(toggle) = on_toggle_details {
+            box_div = box_div
+                .child(
+                    div()
+                        .id(format!("{id_prefix}-err-toggle"))
+                        .cursor_pointer()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(Theme::accent()))
+                        .on_mouse_up(MouseButton::Left, move |e, w, cx| toggle(e, w, cx))
+                        .child(if show_details {
+                            i18n::tr("Hide details", "إخفاء التفاصيل")
+                        } else {
+                            i18n::tr("Show details", "إظهار التفاصيل")
+                        }),
+                )
+                .when(show_details, |p| {
+                    p.child(
+                        div()
+                            .p_3()
+                            .rounded_md()
+                            .bg(rgb(Theme::input_bg()))
+                            .border_1()
+                            .border_color(rgb(Theme::border()))
+                            .text_xs()
+                            .text_color(rgb(Theme::text_muted()))
+                            .child(d),
+                    )
+                });
+        } else {
+            box_div = box_div.child(
+                div()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(Theme::input_bg()))
+                    .border_1()
+                    .border_color(rgb(Theme::border()))
+                    .text_xs()
+                    .text_color(rgb(Theme::text_muted()))
+                    .child(d),
+            );
+        }
+    }
+    box_div
+}

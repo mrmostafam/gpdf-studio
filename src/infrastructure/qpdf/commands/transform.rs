@@ -30,6 +30,8 @@ pub fn build(op: &Operation, ctx: &BuildCtx) -> AppResult<Vec<OsString>> {
         }
         Operation::Inspect { input, kind, .. } => Ok(with_pw(ctx, inspect_args(input, kind))),
         Operation::Qdf { input, output, .. } => Ok(with_pw(ctx, vec![os("--qdf"), os_of(input), os_of(output)])),
+        Operation::SetPageLabels { input, output, specs } => Ok(set_page_labels(input, output, specs)),
+        Operation::UpdateInfo { .. } => Err(AppError::Other("update-info is handled by the engine".into())),
         _ => Err(AppError::Other("not a transform operation".into())),
     }
 }
@@ -58,6 +60,24 @@ fn copy_attachments(
     args.push(os("--"));
     args.push(os_of(output));
     args
+}
+
+fn set_page_labels(input: &std::path::Path, output: &std::path::Path, specs: &[String]) -> Vec<OsString> {
+    let mut args = vec![os("--set-page-labels")];
+    args.extend(specs.iter().map(|s| os(s.as_str())));
+    args.push(os("--"));
+    args.push(os_of(input));
+    args.push(os_of(output));
+    args
+}
+
+/// Second step of an info update: apply a prepared v2 update JSON file.
+pub fn update_info_args(input: &std::path::Path, output: &std::path::Path, json_file: &std::path::Path) -> Vec<OsString> {
+    vec![
+        os_of(input),
+        flag("--update-from-json", json_file.display()),
+        os_of(output),
+    ]
 }
 
 fn inspect_args(input: &std::path::Path, kind: &InspectKind) -> Vec<OsString> {
@@ -309,6 +329,25 @@ mod tests {
         assert!(args.contains(&"--compression-level=9".to_string()));
         assert!(args.contains(&"--optimize-images".to_string()));
         assert!(args.contains(&"--jpeg-quality=80".to_string()));
+    }
+
+    #[test]
+    fn set_page_labels_and_update_info_args() {
+        let op = Operation::SetPageLabels {
+            input: PathBuf::from("in.pdf"),
+            output: PathBuf::from("out.pdf"),
+            specs: vec!["1:r".to_string(), "5:D".to_string()],
+        };
+        assert_eq!(
+            strs(&build(&op, &BuildCtx::default()).unwrap()),
+            ["--set-page-labels", "1:r", "5:D", "--", "in.pdf", "out.pdf"]
+        );
+        let args = strs(&update_info_args(
+            &PathBuf::from("in.pdf"),
+            &PathBuf::from("out.pdf"),
+            &PathBuf::from("upd.json"),
+        ));
+        assert_eq!(args, ["in.pdf", "--update-from-json=upd.json", "out.pdf"]);
     }
 
     #[test]

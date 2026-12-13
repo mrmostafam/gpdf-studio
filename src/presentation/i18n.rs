@@ -1,8 +1,9 @@
 use std::sync::RwLock;
 
+use crate::domain::validate::ValidationStatus;
 use crate::presentation::state::Tool;
 
-/// UI language. English default; Arabic prepared (`ar`) with RTL shell.
+/// UI language. English default; Arabic (`ar`) with RTL layout and visual shaping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
     En,
@@ -25,7 +26,38 @@ pub fn is_ar() -> bool {
 
 /// Pick the active-language string. New UI strings should use this.
 pub fn tr(en: &'static str, ar: &'static str) -> String {
-    if is_ar() { crate::presentation::arabic_shape::visual(ar) } else { en.to_string() }
+    if is_ar() {
+        crate::presentation::arabic_shape::visual(ar)
+    } else {
+        en.to_string()
+    }
+}
+
+/// Shape dynamic text containing Arabic when Arabic mode is active.
+pub fn shape_if_ar(text: &str) -> String {
+    if is_ar() {
+        crate::presentation::arabic_shape::visual(text)
+    } else {
+        text.to_string()
+    }
+}
+
+pub fn section_title(section: &str) -> String {
+    match section {
+        "EDIT & ORGANIZE" => tr("EDIT & ORGANIZE", "تحرير وتنظيم"),
+        "PROTECT & OPTIMIZE" => tr("PROTECT & OPTIMIZE", "حماية وتحسين"),
+        "INSPECT" => tr("INSPECT", "فحص وتحليل"),
+        "SYSTEM" => tr("SYSTEM", "النظام"),
+        _ => tr("TOOLS", "الأدوات"),
+    }
+}
+
+pub fn validation_status(status: ValidationStatus) -> String {
+    match status {
+        ValidationStatus::Clean => tr("No problems found", "لم يتم العثور على مشاكل"),
+        ValidationStatus::Warnings => tr("Valid, with warnings", "صالح مع وجود تحذيرات"),
+        ValidationStatus::Errors => tr("Problems found", "تم العثور على مشاكل"),
+    }
 }
 
 pub fn tool_title(tool: Tool) -> String {
@@ -39,14 +71,16 @@ pub fn tool_title(tool: Tool) -> String {
         Tool::Extract => "استخراج الصفحات",
         Tool::Organize => "تنظيم الصفحات",
         Tool::Attachments => "المرفقات",
-        Tool::Overlay => "التراكب",
+        Tool::Overlay => "التراكب والختم",
         Tool::Rotate => "تدوير PDF",
+        Tool::Render => "التحويل والاستخراج",
         Tool::Encrypt => "تشفير PDF",
         Tool::Decrypt => "فك تشفير PDF",
         Tool::Optimize => "تحسين PDF",
         Tool::Info => "معلومات PDF",
         Tool::Validate => "التحقق من PDF",
-        Tool::DeepInspect => "فحص معمق",
+        Tool::DeepInspect => "فحص معمّق",
+        Tool::Metadata => "البيانات الوصفية والتسميات",
         Tool::Settings => "الإعدادات",
     })
 }
@@ -58,18 +92,20 @@ pub fn tool_description(tool: Tool) -> String {
     crate::presentation::arabic_shape::visual(match tool {
         Tool::Home => "كل أدوات PDF في مكان واحد.",
         Tool::Merge => "دمج عدة ملفات PDF في ملف واحد.",
-        Tool::Split => "تقسيم PDF إلي صفحات منفردة أو مجموعات.",
+        Tool::Split => "تقسيم PDF إلى صفحات منفردة أو مجموعات.",
         Tool::Extract => "حفظ صفحات محددة في ملف جديد.",
         Tool::Organize => "استخراج الصفحات أو إعادة ترتيبها أو حذفها.",
-        Tool::Attachments => "تضمين ملفات واستخراجها.",
-        Tool::Overlay => "ختم صفحات ملف فوقه.",
-        Tool::Rotate => "تدوير صفحات بمقدار 90 أو 180 أو 270 درجة.",
-        Tool::Encrypt => "حماية PDF بتشفير AES-256.",
+        Tool::Attachments => "تضمين ملفات داخل PDF أو استخراجها.",
+        Tool::Overlay => "ختم صفحات ملف فوق أو تحت مستند آخر.",
+        Tool::Rotate => "تدوير الصفحات بمقدار 90 أو 180 أو 270 درجة.",
+        Tool::Render => "تحويل الصفحات إلى صور واستخراج النص أو الصور المدمجة.",
+        Tool::Encrypt => "حماية PDF بتشفير AES-256 القوي.",
         Tool::Decrypt => "إزالة كلمة المرور من PDF يمكنك فتحه.",
         Tool::Optimize => "تحسين الحجم والسرعة بشكل هيكلي.",
         Tool::Info => "فحص الصفحات والإصدار وحالة التشفير.",
         Tool::Validate => "التحقق من سلامة بنية PDF.",
-        Tool::DeepInspect => "فحص الأجسام والجداول والتدفقات وتصدير QDF.",
-        Tool::Settings => "موقع QPDF وتفضيلات التطبيق.",
+        Tool::DeepInspect => "فحص الكائنات والجداول والتدفقات وتصدير QDF.",
+        Tool::Metadata => "تحرير معلومات المستند وتسميات الصفحات.",
+        Tool::Settings => "موقع QPDF وتفضيلات التطبيق والمظهر.",
     })
 }
