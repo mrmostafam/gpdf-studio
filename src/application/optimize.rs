@@ -48,6 +48,7 @@ pub fn optimize_pdf(
     compression_level: Option<u8>,
     optimize_images: bool,
     jpeg_quality: Option<u8>,
+    password: Option<&str>,
 ) -> AppResult<OptimizeReport> {
     let input_size = std::fs::metadata(input).ok().map(|m| m.len());
     let op = Operation::Optimize {
@@ -59,6 +60,7 @@ pub fn optimize_pdf(
         compression_level,
         optimize_images,
         jpeg_quality,
+        password: crate::application::engine::password_arg(password),
     };
     engine.run(&op)?;
     let output_size = std::fs::metadata(output).ok().map(|m| m.len());

@@ -21,6 +21,7 @@ pub fn add_attachment(
     filename: Option<String>,
     description: Option<String>,
     output: &Path,
+    password: Option<&str>,
 ) -> AppResult<AttachmentReport> {
     let op = Operation::AddAttachment {
         input: pdf.to_path_buf(),
@@ -28,14 +29,22 @@ pub fn add_attachment(
         filename,
         description,
         output: output.to_path_buf(),
+        password: crate::application::engine::password_arg(password),
     };
     engine.run(&op)?;
     Ok(AttachmentReport { output: output.to_path_buf() })
 }
 
 /// List embedded files in `pdf` (`--verbose --list-attachments`).
-pub fn list_attachments(engine: &dyn PdfEngine, pdf: &Path) -> AppResult<Vec<AttachmentEntry>> {
-    let op = Operation::ListAttachments { input: pdf.to_path_buf() };
+pub fn list_attachments(
+    engine: &dyn PdfEngine,
+    pdf: &Path,
+    password: Option<&str>,
+) -> AppResult<Vec<AttachmentEntry>> {
+    let op = Operation::ListAttachments {
+        input: pdf.to_path_buf(),
+        password: crate::application::engine::password_arg(password),
+    };
     let out = engine.run(&op)?;
     Ok(parse::attachments(&out.stdout))
 }
@@ -47,12 +56,14 @@ pub fn copy_attachments(
     source: &Path,
     prefix: Option<String>,
     output: &Path,
+    password: Option<&str>,
 ) -> AppResult<AttachmentReport> {
     let op = Operation::CopyAttachments {
         input: pdf.to_path_buf(),
         source: source.to_path_buf(),
         prefix,
         output: output.to_path_buf(),
+        password: crate::application::engine::password_arg(password),
     };
     engine.run(&op)?;
     Ok(AttachmentReport { output: output.to_path_buf() })
@@ -64,8 +75,13 @@ pub fn extract_attachment(
     pdf: &Path,
     key: &str,
     dest: &Path,
+    password: Option<&str>,
 ) -> AppResult<()> {
-    let op = Operation::ShowAttachment { input: pdf.to_path_buf(), key: key.to_string() };
+    let op = Operation::ShowAttachment {
+        input: pdf.to_path_buf(),
+        key: key.to_string(),
+        password: crate::application::engine::password_arg(password),
+    };
     let out = engine.run(&op)?;
     std::fs::write(dest, &out.stdout_bytes)
         .map_err(|e| AppError::Other(format!("cannot write {}: {e}", dest.display())))?;

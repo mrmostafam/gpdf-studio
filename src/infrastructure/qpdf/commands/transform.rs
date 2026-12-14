@@ -1,6 +1,6 @@
 ﻿use std::ffi::OsString;
 
-use super::{flag, BuildCtx};
+use super::{flag, with_pw, BuildCtx};
 use crate::domain::error::{AppError, AppResult};
 use crate::domain::operation::{InspectKind, ModifyLevel, ObjectStreams, Operation, PrintLevel};
 
@@ -17,33 +17,22 @@ pub fn build(op: &Operation, ctx: &BuildCtx) -> AppResult<Vec<OsString>> {
         Operation::Decrypt { input, output, remove_restrictions, .. } => {
             decrypt(input, output, *remove_restrictions, ctx)
         }
-        Operation::Optimize { input, output, linearize, object_streams, recompress_flate, compression_level, optimize_images, jpeg_quality } => {
-            Ok(optimize(input, output, *linearize, *object_streams, *recompress_flate, *compression_level, *optimize_images, *jpeg_quality))
+        Operation::Optimize { input, output, linearize, object_streams, recompress_flate, compression_level, optimize_images, jpeg_quality, .. } => {
+            Ok(with_pw(ctx, optimize(input, output, *linearize, *object_streams, *recompress_flate, *compression_level, *optimize_images, *jpeg_quality)))
         }
-        Operation::AddAttachment { input, attachment, filename, description, output } => {
-            Ok(add_attachment(input, attachment, filename.as_deref(), description.as_deref(), output))
+        Operation::AddAttachment { input, attachment, filename, description, output, .. } => {
+            Ok(with_pw(ctx, add_attachment(input, attachment, filename.as_deref(), description.as_deref(), output)))
         }
-        Operation::ListAttachments { input } => Ok(vec![os_of(input), os("--verbose"), os("--list-attachments")]),
-        Operation::ShowAttachment { input, key } => Ok(vec![os_of(input), flag("--show-attachment", key)]),
-        Operation::CopyAttachments { input, source, prefix, output } => {
-            Ok(copy_attachments(input, source, prefix.as_deref(), output))
+        Operation::ListAttachments { input, .. } => Ok(with_pw(ctx, vec![os_of(input), os("--verbose"), os("--list-attachments")])),
+        Operation::ShowAttachment { input, key, .. } => Ok(with_pw(ctx, vec![os_of(input), flag("--show-attachment", key)])),
+        Operation::CopyAttachments { input, source, prefix, output, .. } => {
+            Ok(with_pw(ctx, copy_attachments(input, source, prefix.as_deref(), output)))
         }
         Operation::Inspect { input, kind, .. } => Ok(with_pw(ctx, inspect_args(input, kind))),
         Operation::Qdf { input, output, .. } => Ok(with_pw(ctx, vec![os("--qdf"), os_of(input), os_of(output)])),
         Operation::SetPageLabels { input, output, specs, .. } => Ok(with_pw(ctx, set_page_labels(input, output, specs))),
         Operation::UpdateInfo { .. } => Err(AppError::Other("update-info is handled by the engine".into())),
         _ => Err(AppError::Other("not a transform operation".into())),
-    }
-}
-
-/// Prepend `--password-file=` when the engine supplied a temp password file.
-fn with_pw(ctx: &BuildCtx, mut args: Vec<OsString>) -> Vec<OsString> {
-    if let Some(p) = &ctx.password_file {
-        let mut out = vec![flag("--password-file", p.display())];
-        out.append(&mut args);
-        out
-    } else {
-        args
     }
 }
 
@@ -331,9 +320,25 @@ mod tests {
             compression_level: Some(9),
             optimize_images: true,
             jpeg_quality: Some(80),
+            password: None,
         };
         let args = strs(&build(&opt, &BuildCtx::default()).unwrap());
         assert!(args.contains(&"--linearize".to_string()));
+        // Encrypted input: the password file is prepended, never the password.
+        let opt_pw = Operation::Optimize {
+            input: PathBuf::from("in.pdf"),
+            output: PathBuf::from("out.pdf"),
+            linearize: true,
+            object_streams: ObjectStreams::Generate,
+            recompress_flate: false,
+            compression_level: None,
+            optimize_images: false,
+            jpeg_quality: None,
+            password: Some("s3cret".into()),
+        };
+        let pw_args = strs(&build(&opt_pw, &ctx).unwrap());
+        assert_eq!(pw_args[0], "--password-file=pw.txt");
+        assert!(!pw_args.iter().any(|a| a.contains("s3cret")), "password must not be in argv: {pw_args:?}");
         assert!(args.contains(&"--object-streams=generate".to_string()));
         assert!(args.contains(&"--recompress-flate".to_string()));
         assert!(args.contains(&"--compression-level=9".to_string()));
@@ -379,6 +384,7 @@ mod tests {
             source: PathBuf::from("src.pdf"),
             prefix: Some("x-".into()),
             output: PathBuf::from("out.pdf"),
+            password: None,
         };
         let args = strs(&build(&copy, &BuildCtx::default()).unwrap());
         assert_eq!(args, ["in.pdf", "--copy-attachments-from", "src.pdf", "--prefix=x-", "--", "out.pdf"]);
@@ -408,6 +414,7 @@ mod tests {
             filename: Some("note.txt".into()),
             description: Some("A note".into()),
             output: PathBuf::from("out.pdf"),
+            password: None,
         };
         let args = strs(&build(&add, &BuildCtx::default()).unwrap());
         assert_eq!(args, ["in.pdf", "--add-attachment", "note.txt", "--filename=note.txt", "--description=A note", "--", "out.pdf"]);

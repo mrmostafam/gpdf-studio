@@ -56,6 +56,7 @@ pub fn split_pdf(
     output_dir: &Path,
     per_file: u32,
     name_template: &str,
+    password: Option<&str>,
 ) -> AppResult<SplitReport> {
     if per_file == 0 {
         return Err(AppError::Other("pages per file must be at least 1".into()));
@@ -65,7 +66,12 @@ pub fn split_pdf(
             "file name must contain %d (e.g. page-%d.pdf) so each part gets a unique name".into(),
         ));
     }
-    let input_pages = super::get_info(engine, input).ok().and_then(|i| i.page_count);
+    let pw = crate::application::engine::password_arg(password);
+    // Page count via the password-aware probe so encrypted inputs still get
+    // collision prediction (expected output names) instead of the fallback.
+    let input_pages = super::get_info_with_password(engine, input, pw.as_deref())
+        .ok()
+        .and_then(|i| i.page_count);
 
     // Predict every output name up front (when the page count is known) and
     // refuse to overwrite the input or any existing file. Without a page
@@ -96,6 +102,7 @@ pub fn split_pdf(
         output_dir: output_dir.to_path_buf(),
         per_file,
         name_template: name_template.to_string(),
+        password: pw,
     };
     engine.run(&op)?;
 

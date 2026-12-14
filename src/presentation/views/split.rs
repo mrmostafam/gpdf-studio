@@ -32,6 +32,7 @@ pub struct SplitView {
     mode: Mode,
     per_file_input: Entity<TextInput>,
     template_input: Entity<TextInput>,
+    password_input: Entity<TextInput>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -56,6 +57,7 @@ impl SplitView {
             mode,
             per_file_input: cx.new(|cx| TextInput::new_with(cx, "1", false, &per_init)),
             template_input: cx.new(|cx| TextInput::new_with(cx, "page-%d.pdf", false, &tmpl_init)),
+            password_input: cx.new(|cx| TextInput::new_localized(cx, "Password (only if the PDF is encrypted)", "كلمة المرور (فقط لو الملف مشفر)", true)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -140,6 +142,7 @@ impl Render for SplitView {
         let output_dir = self.output_dir.clone();
         let per_file_input = self.per_file_input.clone();
         let template_input = self.template_input.clone();
+        let password_input = self.password_input.clone();
         let mode = self.mode;
         let running = matches!(self.status, Status::Running);
         let is_ar = i18n::is_ar();
@@ -190,7 +193,9 @@ impl Render for SplitView {
                 "File name pattern (%d = page number)",
                 "نمط اسم الملف (%d = رقم الصفحة)",
             )))
-            .child(crate::presentation::components::ui::text_field(template_input.clone(), crate::presentation::theme::Theme::FIELD_STD));
+            .child(crate::presentation::components::ui::text_field(template_input.clone(), crate::presentation::theme::Theme::FIELD_STD))
+            .child(field_label(i18n::tr("Password (only if the PDF is encrypted)", "كلمة المرور (فقط لو الملف مشفر)")))
+            .child(crate::presentation::components::ui::text_field(password_input.clone(), crate::presentation::theme::Theme::FIELD_STD));
 
         div()
             .flex()
@@ -265,6 +270,8 @@ impl Render for SplitView {
                     move |_, _, cx| {
                         let per_file_text = per_file_input.read(cx).content().trim().to_string();
                         let template_text = template_input.read(cx).content().trim().to_string();
+                        let pw_text = password_input.read(cx).content().trim().to_string();
+                        let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         let mut fail = |msg: String| {
                             entity.update(cx, |v, cx| {
                                 v.status = Status::Failed { message: msg, details: None };
@@ -303,7 +310,7 @@ impl Render for SplitView {
                             let work = cx.background_executor().spawn(async move {
                                 let mut outcome = crate::presentation::components::ui::BatchOutcome::default();
                                 for input in &all_files {
-                                    match split_pdf(engine.as_ref(), input, &dir, per_file, &template_text) {
+                                    match split_pdf(engine.as_ref(), input, &dir, per_file, &template_text, pw.as_deref()) {
                                         Ok(_) => {
                                             outcome.done += 1;
                                             crate::presentation::components::ui::record_history("Split PDF", Some(input), Some(&dir), true);
@@ -348,7 +355,7 @@ impl Render for SplitView {
                             return;
                         }
                         let work = cx.background_executor().spawn(async move {
-                            split_pdf(engine.as_ref(), &input, &dir, per_file, &template_text)
+                            split_pdf(engine.as_ref(), &input, &dir, per_file, &template_text, pw.as_deref())
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

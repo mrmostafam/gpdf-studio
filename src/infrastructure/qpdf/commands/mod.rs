@@ -26,7 +26,7 @@ pub fn build(op: &Operation, ctx: &BuildCtx) -> AppResult<Vec<OsString>> {
             transform::build(op, ctx)
         }
         Operation::Merge { .. } | Operation::Split { .. } | Operation::Organize { .. } | Operation::Extract { .. } | Operation::Overlay { .. }
-        | Operation::Rotate { .. } => pages::build(op),
+        | Operation::Rotate { .. } => pages::build(op, ctx),
     }
 }
 
@@ -36,4 +36,15 @@ pub fn os(s: impl Into<OsString>) -> OsString {
 
 pub fn flag(name: &str, value: impl std::fmt::Display) -> OsString {
     OsString::from(format!("{name}={value}"))
+}
+
+/// Prepend `--password-file=` when the engine supplied a temp password file.
+pub(crate) fn with_pw(ctx: &BuildCtx, mut args: Vec<OsString>) -> Vec<OsString> {
+    if let Some(p) = &ctx.password_file {
+        let mut out = vec![flag("--password-file", p.display())];
+        out.append(&mut args);
+        out
+    } else {
+        args
+    }
 }

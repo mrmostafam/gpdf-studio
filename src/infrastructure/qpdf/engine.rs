@@ -69,7 +69,7 @@ impl QpdfEngine {
             | Operation::Extract { input, .. }
             | Operation::Rotate { input, .. } | Operation::Encrypt { input, .. }
             | Operation::Decrypt { input, .. } | Operation::Optimize { input, .. }
-            | Operation::ListAttachments { input } | Operation::ShowAttachment { input, .. }
+            | Operation::ListAttachments { input, .. } | Operation::ShowAttachment { input, .. }
             | Operation::Inspect { input, .. } | Operation::Qdf { input, .. }
             | Operation::UpdateInfo { input, .. } | Operation::SetPageLabels { input, .. } => vec![input],
             Operation::Overlay { input, overlay_file, .. } => vec![input, overlay_file],
@@ -212,6 +212,17 @@ impl QpdfEngine {
             Operation::Validate { password: Some(pw), .. } => Some(pw.as_str()),
             Operation::Inspect { password: Some(pw), .. } => Some(pw.as_str()),
             Operation::SetPageLabels { password: Some(pw), .. } => Some(pw.as_str()),
+            Operation::Merge { password: Some(pw), .. }
+            | Operation::Split { password: Some(pw), .. }
+            | Operation::Organize { password: Some(pw), .. }
+            | Operation::Extract { password: Some(pw), .. }
+            | Operation::Rotate { password: Some(pw), .. }
+            | Operation::Overlay { password: Some(pw), .. }
+            | Operation::AddAttachment { password: Some(pw), .. }
+            | Operation::ListAttachments { password: Some(pw), .. }
+            | Operation::ShowAttachment { password: Some(pw), .. }
+            | Operation::CopyAttachments { password: Some(pw), .. }
+            | Operation::Optimize { password: Some(pw), .. } => Some(pw.as_str()),
             Operation::Qdf { password: Some(pw), .. } => Some(pw.as_str()),
             _ => None,
         };

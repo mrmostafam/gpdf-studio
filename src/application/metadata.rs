@@ -11,9 +11,7 @@ pub struct MetadataReport {
     pub output: PathBuf,
 }
 
-fn pw(password: Option<&str>) -> Option<String> {
-    password.filter(|p| !p.is_empty()).map(str::to_string)
-}
+use crate::application::engine::password_arg as pw;
 
 /// Current `/Info` fields (title/author/…) of `path`, decoded for editing.
 pub fn get_metadata(engine: &dyn PdfEngine, path: &Path, password: Option<&str>) -> AppResult<Vec<(String, String)>> {

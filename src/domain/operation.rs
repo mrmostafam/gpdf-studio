@@ -7,24 +7,24 @@ use super::page_range::PageRange;
 pub enum Operation {
     Info { input: PathBuf, password: Option<String> },
     Validate { input: PathBuf, password: Option<String> },
-    Merge { inputs: Vec<PathBuf>, output: PathBuf },
-    Split { input: PathBuf, output_dir: PathBuf, per_file: u32, name_template: String },
-    Organize { input: PathBuf, pages: PageRange, output: PathBuf },
-    Extract { input: PathBuf, pages: PageRange, output: PathBuf },
-    Rotate { input: PathBuf, pages: PageRange, degrees: i32, output: PathBuf },
-    Overlay { input: PathBuf, overlay_file: PathBuf, under: bool, from: Option<PageRange>, to: Option<PageRange>, repeat: Option<PageRange>, output: PathBuf },
-    AddAttachment { input: PathBuf, attachment: PathBuf, filename: Option<String>, description: Option<String>, output: PathBuf },
-    ListAttachments { input: PathBuf },
-    ShowAttachment { input: PathBuf, key: String },
+    Merge { inputs: Vec<PathBuf>, output: PathBuf, password: Option<String> },
+    Split { input: PathBuf, output_dir: PathBuf, per_file: u32, name_template: String, password: Option<String> },
+    Organize { input: PathBuf, pages: PageRange, output: PathBuf, password: Option<String> },
+    Extract { input: PathBuf, pages: PageRange, output: PathBuf, password: Option<String> },
+    Rotate { input: PathBuf, pages: PageRange, degrees: i32, output: PathBuf, password: Option<String> },
+    Overlay { input: PathBuf, overlay_file: PathBuf, under: bool, from: Option<PageRange>, to: Option<PageRange>, repeat: Option<PageRange>, output: PathBuf, password: Option<String> },
+    AddAttachment { input: PathBuf, attachment: PathBuf, filename: Option<String>, description: Option<String>, output: PathBuf, password: Option<String> },
+    ListAttachments { input: PathBuf, password: Option<String> },
+    ShowAttachment { input: PathBuf, key: String, password: Option<String> },
     Encrypt { input: PathBuf, output: PathBuf, user_pw: String, owner_pw: String, permissions: Permissions },
     CopyEncryption { input: PathBuf, output: PathBuf, source: PathBuf, source_password: Option<String> },
-    CopyAttachments { input: PathBuf, source: PathBuf, prefix: Option<String>, output: PathBuf },
+    CopyAttachments { input: PathBuf, source: PathBuf, prefix: Option<String>, output: PathBuf, password: Option<String> },
     Inspect { input: PathBuf, password: Option<String>, kind: InspectKind },
     Qdf { input: PathBuf, password: Option<String>, output: PathBuf },
     UpdateInfo { input: PathBuf, output: PathBuf, fields: Vec<(String, String)>, password: Option<String> },
     SetPageLabels { input: PathBuf, output: PathBuf, specs: Vec<String>, password: Option<String> },
     Decrypt { input: PathBuf, output: PathBuf, password: String, remove_restrictions: bool },
-    Optimize { input: PathBuf, output: PathBuf, linearize: bool, object_streams: ObjectStreams, recompress_flate: bool, compression_level: Option<u8>, optimize_images: bool, jpeg_quality: Option<u8> },
+    Optimize { input: PathBuf, output: PathBuf, linearize: bool, object_streams: ObjectStreams, recompress_flate: bool, compression_level: Option<u8>, optimize_images: bool, jpeg_quality: Option<u8>, password: Option<String> },
 }
 
 /// Deep-inspection queries (`--show-*`); object id for Object/RawStream.
@@ -227,6 +227,17 @@ impl Operation {
             | Self::Inspect { password: Some(pw), .. }
             | Self::UpdateInfo { password: Some(pw), .. }
             | Self::SetPageLabels { password: Some(pw), .. }
+            | Self::Merge { password: Some(pw), .. }
+            | Self::Split { password: Some(pw), .. }
+            | Self::Organize { password: Some(pw), .. }
+            | Self::Extract { password: Some(pw), .. }
+            | Self::Rotate { password: Some(pw), .. }
+            | Self::Overlay { password: Some(pw), .. }
+            | Self::AddAttachment { password: Some(pw), .. }
+            | Self::ListAttachments { password: Some(pw), .. }
+            | Self::ShowAttachment { password: Some(pw), .. }
+            | Self::CopyAttachments { password: Some(pw), .. }
+            | Self::Optimize { password: Some(pw), .. }
             | Self::Qdf { password: Some(pw), .. } => vec![pw.as_str()],
             _ => Vec::new(),
         }

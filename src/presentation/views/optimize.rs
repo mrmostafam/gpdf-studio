@@ -31,6 +31,7 @@ pub struct OptimizeView {
     object_streams: ObjectStreams,
     recompress: bool,
     level_input: Entity<TextInput>,
+    password_input: Entity<TextInput>,
     images: bool,
     jpeg_input: Entity<TextInput>,
     status: Status,
@@ -58,6 +59,7 @@ impl OptimizeView {
             object_streams,
             recompress: get("recompress").and_then(|v| v.as_bool()).unwrap_or(false),
             level_input: cx.new(|cx| TextInput::new_localized_with(cx, "1-9, blank = default", "1-9، فارغ = افتراضي", false, &level_init)),
+            password_input: cx.new(|cx| TextInput::new_localized(cx, "Password (only if the PDF is encrypted)", "كلمة المرور (فقط لو الملف مشفر)", true)),
             images: get("images").and_then(|v| v.as_bool()).unwrap_or(false),
             jpeg_input: cx.new(|cx| TextInput::new_localized_with(cx, "0-100, blank = default", "0-100، فارغ = افتراضي", false, &jpeg_init)),
             status: Status::Idle,
@@ -178,6 +180,7 @@ impl Render for OptimizeView {
         let linearize = self.linearize;
         let recompress = self.recompress;
         let level_input = self.level_input.clone();
+        let password_input = self.password_input.clone();
         let images = self.images;
         let jpeg_input = self.jpeg_input.clone();
         let object_streams = self.object_streams;
@@ -321,6 +324,14 @@ impl Render for OptimizeView {
                     },
                 ))
             })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(field_label(i18n::tr("Password (only if the PDF is encrypted)", "كلمة المرور (فقط لو الملف مشفر)")))
+                    .child(crate::presentation::components::ui::text_field(password_input.clone(), Theme::FIELD_STD)),
+            )
             .child(options_card)
             .child(file_row(
                 i18n::tr("Output file", "ملف الإخراج"),
@@ -352,6 +363,8 @@ impl Render for OptimizeView {
                     move |_, _, cx| {
                         let level_text = level_input.read(cx).content().trim().to_string();
                         let jpeg_text = jpeg_input.read(cx).content().trim().to_string();
+                        let pw_text = password_input.read(cx).content().trim().to_string();
+                        let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         let mut fail = |msg: String| {
                             entity.update(cx, |v, cx| {
                                 v.status = Status::Failed { message: msg, details: None };
@@ -389,7 +402,7 @@ impl Render for OptimizeView {
                         if all_files.len() > 1 {
                             let work = cx.background_executor().spawn(async move {
                                 crate::presentation::components::ui::run_batch("Optimize PDF", &all_files, "optimized", |input, output| {
-                                    optimize_pdf(engine.as_ref(), input, output, linearize, object_streams, recompress, level, images, jpeg).map(|_| ())
+                                    optimize_pdf(engine.as_ref(), input, output, linearize, object_streams, recompress, level, images, jpeg, pw.as_deref()).map(|_| ())
                                 })
                             });
                             let entity2 = entity.clone();
@@ -417,7 +430,7 @@ impl Render for OptimizeView {
                             return;
                         }
                         let work = cx.background_executor().spawn(async move {
-                            optimize_pdf(engine.as_ref(), &input, &output, linearize, object_streams, recompress, level, images, jpeg)
+                            optimize_pdf(engine.as_ref(), &input, &output, linearize, object_streams, recompress, level, images, jpeg, pw.as_deref())
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

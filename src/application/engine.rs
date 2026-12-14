@@ -1,6 +1,11 @@
 use crate::domain::error::AppResult;
 use crate::domain::operation::Operation;
 
+/// Normalize a user-entered password field: blank means "no password".
+pub(crate) fn password_arg(password: Option<&str>) -> Option<String> {
+    password.filter(|p| !p.is_empty()).map(str::to_string)
+}
+
 /// Result of one QPDF run. Exit 3 (warnings only) is still `Ok` — warnings
 /// live in `stderr` for the UI to display. Secrets are already redacted.
 #[derive(Debug, Clone, PartialEq, Eq)]

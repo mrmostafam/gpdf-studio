@@ -38,6 +38,7 @@ pub struct AttachmentsView {
     desc_input: Entity<TextInput>,
     copy_source: Option<PathBuf>,
     prefix_input: Entity<TextInput>,
+    password_input: Entity<TextInput>,
     entries: Vec<AttachmentEntry>,
     status: Status,
     show_details: bool,
@@ -56,6 +57,7 @@ impl AttachmentsView {
             desc_input: cx.new(|cx| TextInput::new_localized(cx, "Description (optional)", "الوصف (اختياري)", false)),
             copy_source: None,
             prefix_input: cx.new(|cx| TextInput::new_localized(cx, "Key prefix (optional)", "بادئة المفتاح (اختياري)", false)),
+            password_input: cx.new(|cx| TextInput::new_localized(cx, "Password for the main PDF (only if encrypted)", "كلمة المرور للملف الرئيسي (فقط لو مشفر)", true)),
             entries: Vec::new(),
             status: Status::Idle,
             show_details: false,
@@ -150,8 +152,10 @@ impl AttachmentsView {
                     let pdf = pdf.clone();
                     let key = key.clone();
                     let dest2 = dest.clone();
+                    let pw_text = entity.read(cx).password_input.read(cx).content().trim().to_string();
+                    let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                     let work = cx.background_executor().spawn(async move {
-                        extract_attachment(engine.as_ref(), &pdf, &key, &dest2)
+                        extract_attachment(engine.as_ref(), &pdf, &key, &dest2, pw.as_deref())
                     });
                     let e2 = entity.clone();
                     entity.update(cx, |v, cx| {
@@ -270,6 +274,10 @@ impl Render for AttachmentsView {
         let desc_input = self.desc_input.clone();
         let copy_source = self.copy_source.clone();
         let prefix_input = self.prefix_input.clone();
+        let password_input = self.password_input.clone();
+        let password_add = password_input.clone();
+        let password_copy = password_input.clone();
+        let password_list = password_input.clone();
         let picked_copy = picked.clone();
         let engine_copy = engine.clone();
         let entity_copy = entity.clone();
@@ -301,7 +309,9 @@ impl Render for AttachmentsView {
             .child(field_label(i18n::tr("Displayed name (optional)", "الاسم المعروض (اختياري)")))
             .child(crate::presentation::components::ui::text_field(filename_input.clone(), Theme::FIELD_STD))
             .child(field_label(i18n::tr("Description (optional)", "الوصف (اختياري)")))
-            .child(crate::presentation::components::ui::text_field(desc_input.clone(), Theme::FIELD_STD));
+            .child(crate::presentation::components::ui::text_field(desc_input.clone(), Theme::FIELD_STD))
+            .child(field_label(i18n::tr("Password for the main PDF (only if encrypted)", "كلمة المرور للملف الرئيسي (فقط لو مشفر)")))
+            .child(crate::presentation::components::ui::text_field(password_input.clone(), Theme::FIELD_STD));
 
         let copy_card = section_card(i18n::tr("Copy Attachments from Another PDF", "نسخ المرفقات من ملف PDF آخر"))
             .child(file_row_id(
@@ -328,6 +338,8 @@ impl Render for AttachmentsView {
                     false,
                     move |_, _, cx| {
                         let prefix = prefix_input.read(cx).content().trim().to_string();
+                        let pw_text = password_copy.read(cx).content().trim().to_string();
+                        let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         let mut fail = |msg: String| {
                             entity_copy.update(cx, |v, cx| {
                                 v.status = Status::Failed { message: msg, details: None };
@@ -352,7 +364,7 @@ impl Render for AttachmentsView {
                         };
                         let prefix = if prefix.is_empty() { None } else { Some(prefix) };
                         let work = cx.background_executor().spawn(async move {
-                            copy_attachments(engine.as_ref(), &pdf, &source, prefix, &output)
+                            copy_attachments(engine.as_ref(), &pdf, &source, prefix, &output, pw.as_deref())
                                 .map(|r| r.output)
                         });
                         let e2 = entity_copy.clone();
@@ -474,6 +486,8 @@ impl Render for AttachmentsView {
                         move |_, _, cx| {
                             let fname = filename_input.read(cx).content().trim().to_string();
                             let desc = desc_input.read(cx).content().trim().to_string();
+                            let pw_text = password_add.read(cx).content().trim().to_string();
+                            let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                             let mut fail = |msg: String| {
                                 entity_add.update(cx, |v, cx| {
                                     v.status = Status::Failed { message: msg, details: None };
@@ -502,7 +516,7 @@ impl Render for AttachmentsView {
                             if all_files.len() > 1 {
                                 let work = cx.background_executor().spawn(async move {
                                     crate::presentation::components::ui::run_batch("Attachments", &all_files, "with-attachment", |input, output| {
-                                        add_attachment(engine.as_ref(), input, &file, fname.clone(), desc.clone(), output).map(|_| ())
+                                        add_attachment(engine.as_ref(), input, &file, fname.clone(), desc.clone(), output, pw.as_deref()).map(|_| ())
                                     })
                                 });
                                 let e2 = entity_add.clone();
@@ -530,7 +544,7 @@ impl Render for AttachmentsView {
                                 return;
                             }
                             let work = cx.background_executor().spawn(async move {
-                                add_attachment(engine.as_ref(), &pdf, &file, fname, desc, &output)
+                                add_attachment(engine.as_ref(), &pdf, &file, fname, desc, &output, pw.as_deref())
                                     .map(|r| r.output)
                             });
                             let e2 = entity_add.clone();
@@ -589,8 +603,10 @@ impl Render for AttachmentsView {
                                 fail(i18n::shape_if_ar(&AppError::QpdfNotFound.user_message()));
                                 return;
                             };
+                            let pw_text = password_list.read(cx).content().trim().to_string();
+                            let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                             let work = cx.background_executor().spawn(async move {
-                                list_attachments(engine.as_ref(), &pdf)
+                                list_attachments(engine.as_ref(), &pdf, pw.as_deref())
                             });
                             let e2 = entity_list.clone();
                             entity_list.update(cx, |v, cx| {

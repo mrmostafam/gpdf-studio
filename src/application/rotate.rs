@@ -20,6 +20,7 @@ pub fn rotate_pdf(
     pages: PageRange,
     degrees: i32,
     output: &Path,
+    password: Option<&str>,
 ) -> AppResult<RotateReport> {
     let page_count = super::get_info(engine, input).ok().and_then(|i| i.page_count);
     pages.validate(page_count)?;
@@ -28,6 +29,7 @@ pub fn rotate_pdf(
         pages,
         degrees,
         output: output.to_path_buf(),
+        password: crate::application::engine::password_arg(password),
     };
     engine.run(&op)?;
     Ok(RotateReport { output: output.to_path_buf(), degrees, page_count })

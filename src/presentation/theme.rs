@@ -87,6 +87,10 @@ mod tests {
                 ("dim/panel", Theme::text_dim(), Theme::panel_bg()),
                 ("dim/control", Theme::text_dim(), Theme::control_bg()),
                 ("muted/control", Theme::text_muted(), Theme::control_bg()),
+                ("success/panel", Theme::success(), Theme::panel_bg()),
+                ("warning/panel", Theme::warning(), Theme::panel_bg()),
+                ("error/panel", Theme::error(), Theme::panel_bg()),
+                ("info/panel", Theme::info(), Theme::panel_bg()),
             ] {
                 assert!(cr(fg, bg) >= 4.5, "{what} dark={dark}: {:.2}", cr(fg, bg));
             }
@@ -188,10 +192,6 @@ impl Theme {
         } else if Self::accent_preset() == AccentPreset::System {
             Self::set_accent_preset(AccentPreset::Violet);
         }
-    }
-
-    pub fn follows_system_accent() -> bool {
-        Self::accent_preset() == AccentPreset::System
     }
 
     /// Override the accent (e.g. from the Windows system accent color).
@@ -317,16 +317,18 @@ impl Theme {
     }
 
     pub fn success() -> u32 {
-        Self::pick(0x30c46c, 0x189e4e)
+        // Light values darkened for WCAG AA text contrast on white/panel
+        // (see contrast test); dark values already pass.
+        Self::pick(0x30c46c, 0x12805c)
     }
     pub fn warning() -> u32 {
-        Self::pick(0xf5b83d, 0xd98a00)
+        Self::pick(0xf5b83d, 0xb45309)
     }
     pub fn error() -> u32 {
         Self::pick(0xf05258, 0xd93036)
     }
     pub fn info() -> u32 {
-        Self::pick(0x38bdf8, 0x0284c7)
+        Self::pick(0x38bdf8, 0x0369a1)
     }
 
     pub fn success_tint() -> u32 {

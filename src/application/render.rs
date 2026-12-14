@@ -69,9 +69,9 @@ fn stem_of(input: &Path) -> String {
 }
 
 /// Render every page to `<stem>-page-N.png` in `output_dir` (width 1600).
-pub fn export_pages_as_images(input: &Path, output_dir: &Path, cancel: &AtomicBool) -> AppResult<RenderReport> {
+pub fn export_pages_as_images(input: &Path, output_dir: &Path, cancel: &AtomicBool, password: Option<&str>) -> AppResult<RenderReport> {
     let pdfium = get_pdfium()?;
-    let document = pdfium.load_pdf_from_file(input, None).map_err(pdf_err)?;
+    let document = pdfium.load_pdf_from_file(input, password).map_err(pdf_err)?;
     std::fs::create_dir_all(output_dir)
         .map_err(|e| AppError::Other(format!("cannot create output folder: {e}")))?;
     let config = PdfRenderConfig::new().set_target_width(1600).set_maximum_height(2200);
@@ -94,9 +94,9 @@ pub fn export_pages_as_images(input: &Path, output_dir: &Path, cancel: &AtomicBo
 }
 
 /// Extract all page text into `output_file` (UTF-8 .txt).
-pub fn extract_text(input: &Path, output_file: &Path, cancel: &AtomicBool) -> AppResult<RenderReport> {
+pub fn extract_text(input: &Path, output_file: &Path, cancel: &AtomicBool, password: Option<&str>) -> AppResult<RenderReport> {
     let pdfium = get_pdfium()?;
-    let document = pdfium.load_pdf_from_file(input, None).map_err(pdf_err)?;
+    let document = pdfium.load_pdf_from_file(input, password).map_err(pdf_err)?;
     let mut text = String::new();
     let mut count = 0;
     for (index, page) in document.pages().iter().enumerate() {
@@ -115,9 +115,9 @@ pub fn extract_text(input: &Path, output_file: &Path, cancel: &AtomicBool) -> Ap
 }
 
 /// Save every embedded raster image to `output_dir` as JPEG.
-pub fn extract_images(input: &Path, output_dir: &Path, cancel: &AtomicBool) -> AppResult<RenderReport> {
+pub fn extract_images(input: &Path, output_dir: &Path, cancel: &AtomicBool, password: Option<&str>) -> AppResult<RenderReport> {
     let pdfium = get_pdfium()?;
-    let document = pdfium.load_pdf_from_file(input, None).map_err(pdf_err)?;
+    let document = pdfium.load_pdf_from_file(input, password).map_err(pdf_err)?;
     std::fs::create_dir_all(output_dir)
         .map_err(|e| AppError::Other(format!("cannot create output folder: {e}")))?;
     let stem = stem_of(input);
@@ -150,9 +150,10 @@ pub fn watermark_pdf(
     text: &str,
     page_numbers: bool,
     _cancel: &AtomicBool,
+    password: Option<&str>,
 ) -> AppResult<RenderReport> {
     let pdfium = get_pdfium()?;
-    let mut document = pdfium.load_pdf_from_file(input, None).map_err(pdf_err)?;
+    let mut document = pdfium.load_pdf_from_file(input, password).map_err(pdf_err)?;
     let font = document.fonts_mut().helvetica();
     let text = text.to_string();
     document
@@ -192,9 +193,10 @@ pub fn render_thumbnails(
     count: u32,
     output_dir: &Path,
     cancel: &AtomicBool,
+    password: Option<&str>,
 ) -> AppResult<Vec<PathBuf>> {
     let pdfium = get_pdfium()?;
-    let document = pdfium.load_pdf_from_file(input, None).map_err(pdf_err)?;
+    let document = pdfium.load_pdf_from_file(input, password).map_err(pdf_err)?;
     std::fs::create_dir_all(output_dir)
         .map_err(|e| AppError::Other(format!("cannot create thumbnail folder: {e}")))?;
     let config = PdfRenderConfig::new().set_target_width(240).set_maximum_height(340);
@@ -239,25 +241,25 @@ mod tests {
         let cancel = AtomicBool::new(false);
 
         let txt = dir.join("out.txt");
-        let report = extract_text(&src, &txt, &cancel).unwrap();
+        let report = extract_text(&src, &txt, &cancel, None).unwrap();
         assert!(report.count >= 1);
         assert!(txt.is_file());
 
         let imgs = dir.join("pages");
-        let report = export_pages_as_images(&src, &imgs, &cancel).unwrap();
+        let report = export_pages_as_images(&src, &imgs, &cancel, None).unwrap();
         assert!(report.count >= 1);
         assert!(imgs.join("att2-page-1.png").is_file());
 
         let extracted = dir.join("images");
-        let report = extract_images(&src, &extracted, &cancel).unwrap();
+        let report = extract_images(&src, &extracted, &cancel, None).unwrap();
         let _ = report;
 
-        let thumbs = render_thumbnails(&src, 1, &dir.join("thumbs"), &cancel).unwrap();
+        let thumbs = render_thumbnails(&src, 1, &dir.join("thumbs"), &cancel, None).unwrap();
         assert_eq!(thumbs.len(), 1);
         assert!(thumbs[0].is_file());
 
         let wm_out = dir.join("watermarked.pdf");
-        let report = watermark_pdf(&src, &wm_out, "DRAFT", true, &cancel).unwrap();
+        let report = watermark_pdf(&src, &wm_out, "DRAFT", true, &cancel, None).unwrap();
         assert!(report.count >= 1);
         assert!(wm_out.is_file());
 

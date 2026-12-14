@@ -262,7 +262,9 @@ pub fn home(
 
     let mut root = div().flex().flex_col().gap_5().w_full().child(stats_bar).child(hero_drop);
 
-    // Recent files + recent operations, persisted in settings.json.
+    // Recent files + recent operations, persisted in settings.json. Collected
+    // and appended after the tool groups so the launchpad stays above the fold.
+    let mut recent_sections: Vec<gpui_kit::Div> = Vec::new();
     let saved = config::load();
     if !saved.recent_files.is_empty() {
         let mut section = div()
@@ -317,7 +319,7 @@ pub fn home(
                     ),
             );
         }
-        root = root.child(section);
+        recent_sections.push(section);
     }
     if !saved.history.is_empty() {
         let mut section = div()
@@ -385,7 +387,7 @@ pub fn home(
                     ),
             );
         }
-        root = root.child(section);
+        recent_sections.push(section);
     }
 
     let groups: [(&str, &str, u32, &[Tool]); 3] = [
@@ -443,6 +445,10 @@ pub fn home(
             }
             section = section.child(r);
         }
+        root = root.child(section);
+    }
+
+    for section in recent_sections {
         root = root.child(section);
     }
 

@@ -24,13 +24,19 @@ pub fn overlay_pdf(
     to: Option<PageRange>,
     repeat: Option<PageRange>,
     output: &Path,
+    password: Option<&str>,
 ) -> AppResult<OverlayReport> {
+    let pw = crate::application::engine::password_arg(password);
     if let Some(r) = &from {
         let n = super::get_info(engine, overlay_file).ok().and_then(|i| i.page_count);
         r.validate(n)?;
     }
     if let Some(r) = &to {
-        let n = super::get_info(engine, input).ok().and_then(|i| i.page_count);
+        // `password` unlocks the main input (QPDF's --password-file); the
+        // overlay file itself is opened without one.
+        let n = super::get_info_with_password(engine, input, pw.as_deref())
+            .ok()
+            .and_then(|i| i.page_count);
         r.validate(n)?;
     }
     let op = Operation::Overlay {
@@ -41,6 +47,7 @@ pub fn overlay_pdf(
         to,
         repeat,
         output: output.to_path_buf(),
+        password: pw,
     };
     engine.run(&op)?;
     Ok(OverlayReport { output: output.to_path_buf(), under })

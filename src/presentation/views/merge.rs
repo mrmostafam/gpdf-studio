@@ -12,8 +12,9 @@ use crate::domain::error::AppError;
 use crate::presentation::components::button::{action_button, button_with_icon, icon_button};
 use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::{file_row, format_bytes};
+use crate::presentation::components::text_input::TextInput;
 use crate::presentation::components::ui::{
-    rtl_row,
+    field_label, rtl_row, text_field,
 };
 use crate::presentation::i18n;
 use crate::presentation::theme::Theme;
@@ -51,17 +52,19 @@ pub struct MergeView {
     engine: EngineHandle,
     files: Vec<PathBuf>,
     output: Option<PathBuf>,
+    password_input: Entity<TextInput>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
 }
 
 impl MergeView {
-    pub fn new(engine: EngineHandle) -> Self {
+    pub fn new(cx: &mut Context<Self>, engine: EngineHandle) -> Self {
         Self {
             engine,
             files: Vec::new(),
             output: None,
+            password_input: cx.new(|cx| TextInput::new_localized(cx, "Password if inputs are encrypted (same for all)", "كلمة المرور لو المدخلات مشفرة (نفسها للكل)", true)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -255,6 +258,7 @@ impl Render for MergeView {
         let engine = self.engine.lock().unwrap().clone();
         let files = self.files.clone();
         let output = self.output.clone();
+        let password_input = self.password_input.clone();
         let running = matches!(self.status, Status::Running);
         let last = self.files.len().saturating_sub(1);
 
@@ -340,6 +344,14 @@ impl Render for MergeView {
             .when(!rows.is_empty(), |d| {
                 d.child(div().flex().flex_col().gap_2().children(rows))
             })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(field_label(i18n::tr("Password if inputs are encrypted (same for all)", "كلمة المرور لو المدخلات مشفرة (نفسها للكل)")))
+                    .child(text_field(password_input.clone(), Theme::FIELD_STD)),
+            )
             .child(file_row(
                 i18n::tr("Output file", "ملف الإخراج"),
                 self.output.as_ref(),
@@ -388,8 +400,10 @@ impl Render for MergeView {
                         };
                         let files = files.clone();
                         let output = output.clone();
+                        let pw_text = password_input.read(cx).content().trim().to_string();
+                        let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         let work = cx.background_executor().spawn(async move {
-                            merge_pdfs(engine.as_ref(), files, output)
+                            merge_pdfs(engine.as_ref(), files, output, pw.as_deref())
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

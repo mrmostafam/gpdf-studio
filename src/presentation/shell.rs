@@ -98,10 +98,6 @@ pub struct ShellView {
 }
 
 impl ShellView {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        Self::new_with_files(cx, Vec::new())
-    }
-
     pub fn new_with_files(cx: &mut Context<Self>, initial_files: Vec<PathBuf>) -> Self {
         let settings = config::load();
         // Arabic temporarily disabled until its UI is reworked; ignore any saved "ar".
@@ -192,7 +188,7 @@ impl ShellView {
             last_bounds_save: Instant::now(),
             info_view: cx.new(|cx| InfoView::new(cx, handle.clone())),
             validate_view: cx.new(|cx| ValidateView::new(cx, handle.clone())),
-            merge_view: cx.new(|_| MergeView::new(handle.clone())),
+            merge_view: cx.new(|cx| MergeView::new(cx, handle.clone())),
             split_view: cx.new(|cx| SplitView::new(cx, handle.clone())),
             rotate_view: cx.new(|cx| RotateView::new(cx, handle.clone())),
             organize_view: cx.new(|cx| OrganizeView::new(cx, handle.clone())),
@@ -773,7 +769,7 @@ impl Render for ShellView {
         }
         // Pinned header: stays put while the tool body scrolls beneath it.
         main_col = main_col.child(
-            div().px_8().pt_5().child(
+            div().px_8().pt_5().flex().flex_row().justify_center().child(
                 div()
                     .w_full()
                     .max_w(px(900.0))
@@ -797,7 +793,7 @@ impl Render for ShellView {
                         .overflow_y_scroll()
                         .on_drop::<ExternalPaths>(Self::drop_handler(entity.clone()))
                         .child(
-                            div().px_8().py_4().child(
+                            div().px_8().py_4().flex().flex_row().justify_center().child(
                                 div()
                                     .w_full()
                                     .max_w(px(900.0))

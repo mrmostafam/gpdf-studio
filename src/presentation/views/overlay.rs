@@ -27,6 +27,7 @@ pub struct OverlayView {
     output: Option<PathBuf>,
     under: bool,
     from_input: Entity<TextInput>,
+    password_input: Entity<TextInput>,
     to_input: Entity<TextInput>,
     status: Status,
     show_details: bool,
@@ -47,6 +48,7 @@ impl OverlayView {
             output: None,
             under: get("under").and_then(|v| v.as_bool()).unwrap_or(false),
             from_input: cx.new(|cx| TextInput::new_localized_with(cx, "All pages (e.g. 1-3)", "كل الصفحات (مثال 1-3)", false, &from_init)),
+            password_input: cx.new(|cx| TextInput::new_localized(cx, "Password for the main PDF (only if encrypted)", "كلمة المرور للملف الرئيسي (فقط لو مشفر)", true)),
             to_input: cx.new(|cx| TextInput::new_localized_with(cx, "Matching pages (e.g. 1-5)", "صفحات مطابقة (مثال 1-5)", false, &to_init)),
             status: Status::Idle,
             show_details: false,
@@ -123,12 +125,22 @@ impl Render for OverlayView {
         let overlay_picked = self.overlay_picked.clone();
         let output = self.output.clone();
         let from_input = self.from_input.clone();
+        let password_input = self.password_input.clone();
         let to_input = self.to_input.clone();
         let under = self.under;
         let running = matches!(self.status, Status::Running);
         let is_ar = i18n::is_ar();
 
         let stamp_card = section_card(i18n::tr("Stamp & Placement", "الختم والموضع"))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .when(is_ar, |d| d.items_end())
+                    .child(field_label(i18n::tr("Password for the main PDF (only if encrypted)", "كلمة المرور للملف الرئيسي (فقط لو مشفر)")))
+                    .child(crate::presentation::components::ui::text_field(password_input.clone(), crate::presentation::theme::Theme::FIELD_STD)),
+            )
             .child(
                 div()
                     .flex()
@@ -264,6 +276,8 @@ impl Render for OverlayView {
                     running,
                     move |_, _, cx| {
                         let from_text = from_input.read(cx).content().trim().to_string();
+                        let pw_text = password_input.read(cx).content().trim().to_string();
+                        let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         let to_text = to_input.read(cx).content().trim().to_string();
                         let mut fail = |msg: String| {
                             entity.update(cx, |v, cx| {
@@ -306,7 +320,7 @@ impl Render for OverlayView {
                         if all_files.len() > 1 {
                             let work = cx.background_executor().spawn(async move {
                                 crate::presentation::components::ui::run_batch("Overlay / Underlay", &all_files, "stamped", |input, output| {
-                                    overlay_pdf(engine.as_ref(), input, &overlay, under, from.clone(), to.clone(), None, output).map(|_| ())
+                                    overlay_pdf(engine.as_ref(), input, &overlay, under, from.clone(), to.clone(), None, output, pw.as_deref()).map(|_| ())
                                 })
                             });
                             let entity2 = entity.clone();
@@ -334,7 +348,7 @@ impl Render for OverlayView {
                             return;
                         }
                         let work = cx.background_executor().spawn(async move {
-                            overlay_pdf(engine.as_ref(), &input, &overlay, under, from, to, None, &output)
+                            overlay_pdf(engine.as_ref(), &input, &overlay, under, from, to, None, &output, pw.as_deref())
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

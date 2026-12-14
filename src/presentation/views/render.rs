@@ -42,6 +42,7 @@ pub struct RenderView {
     output: Option<PathBuf>,
     mode: Mode,
     watermark_input: Entity<TextInput>,
+    password_input: Entity<TextInput>,
     page_numbers: bool,
     cancel: Arc<AtomicBool>,
     status: Status,
@@ -56,6 +57,7 @@ impl RenderView {
             output: None,
             mode: Mode::PageImages,
             watermark_input: cx.new(|cx| TextInput::new_localized(cx, "DRAFT", "DRAFT", false)),
+            password_input: cx.new(|cx| TextInput::new_localized(cx, "Password (only if the PDF is encrypted)", "كلمة المرور (فقط لو الملف مشفر)", true)),
             page_numbers: true,
             cancel: Arc::new(AtomicBool::new(false)),
             status: Status::Idle,
@@ -108,7 +110,7 @@ impl RenderView {
     fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         match &self.status {
             Status::Idle => status_idle(i18n::tr(
-                "Render pages to PNG images, extract the text, or save the embedded images. Password-protected PDFs are not supported here.",
+                "Render pages to PNG images, extract the text, or save the embedded images.",
                 "حوّل الصفحات إلى صور PNG أو استخرج النص أو الصور المدمجة. ملفات PDF المحمية بكلمة مرور غير مدعومة هنا.",
             )),
             Status::Running => {
@@ -160,6 +162,7 @@ impl Render for RenderView {
         let picked = self.picked.clone();
         let output = self.output.clone();
         let watermark_input = self.watermark_input.clone();
+        let password_input = self.password_input.clone();
         let page_numbers = self.page_numbers;
         let mode = self.mode;
         let cancel = self.cancel.clone();
@@ -209,6 +212,14 @@ impl Render for RenderView {
                     },
                 ))
             })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(field_label(i18n::tr("Password (only if the PDF is encrypted)", "كلمة المرور (فقط لو الملف مشفر)")))
+                    .child(crate::presentation::components::ui::text_field(password_input.clone(), crate::presentation::theme::Theme::FIELD_STD)),
+            )
             .child(
                 section_card(i18n::tr("What to extract", "ماذا تستخرج"))
                     .child(
@@ -273,6 +284,8 @@ impl Render for RenderView {
                     running,
                     move |_, _, cx| {
                         let watermark_text = watermark_input.read(cx).content().trim().to_string();
+                        let pw_text = password_input.read(cx).content().trim().to_string();
+                        let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         let mut fail = |msg: String| {
                             entity.update(cx, |v, cx| {
                                 v.status = Status::Failed { message: msg, details: None };
@@ -295,10 +308,10 @@ impl Render for RenderView {
                         let cancel = cancel.clone();
                         let work = cx.background_executor().spawn(async move {
                             match mode {
-                                Mode::PageImages => export_pages_as_images(&input, &output, &cancel),
-                                Mode::Text => extract_text(&input, &output, &cancel),
-                                Mode::EmbeddedImages => extract_images(&input, &output, &cancel),
-                                Mode::Watermark => watermark_pdf(&input, &output, &watermark_text, page_numbers, &cancel),
+                                Mode::PageImages => export_pages_as_images(&input, &output, &cancel, pw.as_deref()),
+                                Mode::Text => extract_text(&input, &output, &cancel, pw.as_deref()),
+                                Mode::EmbeddedImages => extract_images(&input, &output, &cancel, pw.as_deref()),
+                                Mode::Watermark => watermark_pdf(&input, &output, &watermark_text, page_numbers, &cancel, pw.as_deref()),
                             }
                         });
                         let entity2 = entity.clone();

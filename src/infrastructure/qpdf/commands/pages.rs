@@ -1,27 +1,28 @@
 use std::ffi::OsString;
 
-use super::{flag, os};
+use super::{flag, os, with_pw, BuildCtx};
 use crate::domain::error::{AppError, AppResult};
 use crate::domain::operation::Operation;
 
-pub fn build(op: &Operation) -> AppResult<Vec<OsString>> {
-    match op {
-        Operation::Merge { inputs, output } => merge(inputs, output),
-        Operation::Split { input, output_dir, per_file, name_template } => {
-            split(input, output_dir, *per_file, name_template)
+pub fn build(op: &Operation, ctx: &BuildCtx) -> AppResult<Vec<OsString>> {
+    let args = match op {
+        Operation::Merge { inputs, output, .. } => merge(inputs, output)?,
+        Operation::Split { input, output_dir, per_file, name_template, .. } => {
+            split(input, output_dir, *per_file, name_template)?
         }
-        Operation::Organize { input, pages, output } | Operation::Extract { input, pages, output } => Ok(vec![
+        Operation::Organize { input, pages, output, .. } | Operation::Extract { input, pages, output, .. } => vec![
             os("--empty"),
             os("--pages"),
             flag("--file", input.display()),
             flag("--range", pages.to_qpdf()),
             os("--"),
             os(output.as_os_str()),
-        ]),
-        Operation::Rotate { input, pages, degrees, output } => rotate(input, pages, *degrees, output),
-        Operation::Overlay { input, overlay_file, under, from, to, repeat, output } => Ok(overlay(input, overlay_file, *under, from, to, repeat, output)),
-        _ => Err(AppError::Other("not a page operation".into())),
-    }
+        ],
+        Operation::Rotate { input, pages, degrees, output, .. } => rotate(input, pages, *degrees, output)?,
+        Operation::Overlay { input, overlay_file, under, from, to, repeat, output, .. } => overlay(input, overlay_file, *under, from, to, repeat, output),
+        _ => return Err(AppError::Other("not a page operation".into())),
+    };
+    Ok(with_pw(ctx, args))
 }
 
 
@@ -113,9 +114,10 @@ mod tests {
         let op = Operation::Merge {
             inputs: vec![PathBuf::from("a.pdf"), PathBuf::from("b.pdf")],
             output: PathBuf::from("out.pdf"),
+            password: None,
         };
         assert_eq!(
-            strs(&build(&op).unwrap()),
+            strs(&build(&op, &BuildCtx::default()).unwrap()),
             ["--empty", "--pages", "--file=a.pdf", "--file=b.pdf", "--", "out.pdf"]
         );
     }
@@ -126,9 +128,10 @@ mod tests {
             input: PathBuf::from("in.pdf"),
             pages: PageRange::parse("3,1-2").unwrap(),
             output: PathBuf::from("out.pdf"),
+            password: None,
         };
         assert_eq!(
-            strs(&build(&org).unwrap()),
+            strs(&build(&org, &BuildCtx::default()).unwrap()),
             ["--empty", "--pages", "--file=in.pdf", "--range=3,1-2", "--", "out.pdf"]
         );
         let rot = Operation::Rotate {
@@ -136,8 +139,28 @@ mod tests {
             pages: PageRange::parse("").unwrap(),
             degrees: 90,
             output: PathBuf::from("out.pdf"),
+            password: None,
         };
-        assert_eq!(strs(&build(&rot).unwrap()), ["in.pdf", "--rotate=+90:1-z", "out.pdf"]);
+        assert_eq!(strs(&build(&rot, &BuildCtx::default()).unwrap()), ["in.pdf", "--rotate=+90:1-z", "out.pdf"]);
+    }
+
+    #[test]
+    fn password_file_is_prepended_for_page_ops() {
+        use crate::infrastructure::qpdf::commands::BuildCtx;
+        let ctx = BuildCtx { password_file: Some(PathBuf::from("pw.txt")) };
+        let rot = Operation::Rotate {
+            input: PathBuf::from("in.pdf"),
+            pages: PageRange::parse("").unwrap(),
+            degrees: 90,
+            output: PathBuf::from("out.pdf"),
+            password: Some("s3cret".into()),
+        };
+        let args = strs(&build(&rot, &ctx).unwrap());
+        assert_eq!(args[0], "--password-file=pw.txt");
+        assert!(!args.iter().any(|a| a.contains("s3cret")), "password itself must never be in argv: {args:?}");
+        // Without a password file the args are unchanged.
+        let plain = strs(&build(&rot, &BuildCtx::default()).unwrap());
+        assert!(!plain.iter().any(|a| a.contains("password")), "{plain:?}");
     }
 
     #[test]
@@ -147,8 +170,9 @@ mod tests {
             output_dir: PathBuf::from("pages"),
             per_file: 1,
             name_template: "page-%d.pdf".into(),
+            password: None,
         };
-        let args = strs(&build(&op).unwrap());
+        let args = strs(&build(&op, &BuildCtx::default()).unwrap());
         assert_eq!(args[0], "in.pdf");
         assert_eq!(args[1], "--split-pages=1");
         assert!(args[2].ends_with("page-%d.pdf"));

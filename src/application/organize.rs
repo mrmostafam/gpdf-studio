@@ -19,6 +19,7 @@ pub fn organize_pdf(
     input: &Path,
     pages: PageRange,
     output: &Path,
+    password: Option<&str>,
 ) -> AppResult<OrganizeReport> {
     let page_count = super::get_info(engine, input).ok().and_then(|i| i.page_count);
     pages.validate(page_count)?;
@@ -26,6 +27,7 @@ pub fn organize_pdf(
         input: input.to_path_buf(),
         pages,
         output: output.to_path_buf(),
+        password: crate::application::engine::password_arg(password),
     };
     engine.run(&op)?;
     let pages_kept = super::get_info(engine, output).ok().and_then(|i| i.page_count);

@@ -334,7 +334,9 @@ pub fn spawn_thumbnails<T: 'static>(
         let thumbs = cx
             .background_executor()
             .spawn(async move {
-                crate::application::render_thumbnails(&input_bg, count, &dir, &cancel)
+                // Thumbnails are best-effort previews: encrypted inputs simply
+                // produce none (the run itself takes the password field).
+                crate::application::render_thumbnails(&input_bg, count, &dir, &cancel, None)
             })
             .await;
         let _ = cx.update(|cx| {
@@ -547,7 +549,7 @@ pub fn kv_row(label: impl AsRef<str>, value: impl Into<String>) -> gpui_kit::Div
 
 /// Calm idle guidance banner.
 pub fn status_idle(message: impl Into<String>) -> gpui_kit::Div {
-    Theme::panel().p_4().child(
+    Theme::panel().child(
         rtl_row()
             .gap_3()
             .items_center()
@@ -577,7 +579,7 @@ pub fn status_idle(message: impl Into<String>) -> gpui_kit::Div {
 /// Running / processing banner with accent tint.
 pub fn status_running(message: impl Into<String>) -> gpui_kit::Div {
     div()
-        .p_4()
+        .p_5()
         .rounded_lg()
         .bg(rgba(Theme::info_tint()))
         .border_1()
@@ -687,7 +689,7 @@ pub fn status_success(
     }
 
     div()
-        .p_4()
+        .p_5()
         .rounded_lg()
         .bg(rgba(Theme::success_tint()))
         .border_1()
@@ -707,7 +709,7 @@ pub fn status_error(
     on_toggle_details: Option<Box<dyn Fn(&MouseUpEvent, &mut Window, &mut App) + 'static>>,
 ) -> gpui_kit::Div {
     let mut box_div = div()
-        .p_4()
+        .p_5()
         .rounded_lg()
         .bg(rgba(Theme::error_tint()))
         .border_1()

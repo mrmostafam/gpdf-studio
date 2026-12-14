@@ -12,7 +12,7 @@ use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::{file_row, picked_file_card};
 use crate::presentation::components::text_input::TextInput;
 use crate::presentation::components::ui::{
-    field_label, rtl_row, section_card,
+    field_label, rtl_row, section_card, text_field,
 };
 use crate::presentation::i18n;
 use crate::presentation::theme::Theme;
@@ -28,6 +28,7 @@ pub struct RotateView {
     angle: i32,
     clockwise: bool,
     range_input: Entity<TextInput>,
+    password_input: Entity<TextInput>,
     page_count: Option<u32>,
     thumbs: Vec<PathBuf>,
     show_thumbs: bool,
@@ -52,6 +53,7 @@ impl RotateView {
             angle,
             clockwise,
             range_input: cx.new(|cx| TextInput::new_localized_with(cx, "All pages (e.g. 1-3,5)", "كل الصفحات (مثال 1-3,5)", false, &range_init)),
+            password_input: cx.new(|cx| TextInput::new_localized(cx, "Password (only if the PDF is encrypted)", "كلمة المرور (فقط لو الملف مشفر)", true)),
             page_count: None,
             thumbs: Vec::new(),
             show_thumbs: true,
@@ -210,6 +212,7 @@ impl Render for RotateView {
         let extra_files = self.extra_files.clone();
         let output = self.output.clone();
         let range_input = self.range_input.clone();
+        let password_input = self.password_input.clone();
         let degrees = if self.clockwise { self.angle } else { -self.angle };
         let running = matches!(self.status, Status::Running);
         let selected_pages: Vec<u32> = PageRange::parse(range_input.read(cx).content())
@@ -263,6 +266,14 @@ impl Render for RotateView {
                     },
                 ))
             })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(field_label(i18n::tr("Password (only if the PDF is encrypted)", "كلمة المرور (فقط لو الملف مشفر)")))
+                    .child(text_field(password_input.clone(), Theme::FIELD_STD)),
+            )
             .child(
                 section_card(i18n::tr("Rotation Settings", "إعدادات التدوير"))
                     .child(field_label(i18n::tr("Angle & direction", "الزاوية والاتجاه")))
@@ -366,6 +377,8 @@ impl Render for RotateView {
                     running,
                     move |_, _, cx| {
                         let range_text = range_input.read(cx).content().trim().to_string();
+                        let pw_text = password_input.read(cx).content().trim().to_string();
+                        let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         let mut fail = |msg: String| {
                             entity.update(cx, |v, cx| {
                                 v.status = Status::Failed { message: msg, details: None };
@@ -396,7 +409,7 @@ impl Render for RotateView {
                         if all_files.len() > 1 {
                             let work = cx.background_executor().spawn(async move {
                                 crate::presentation::components::ui::run_batch("Rotate PDF", &all_files, "rotated", |input, output| {
-                                    rotate_pdf(engine.as_ref(), input, pages.clone(), degrees, output).map(|_| ())
+                                    rotate_pdf(engine.as_ref(), input, pages.clone(), degrees, output, pw.as_deref()).map(|_| ())
                                 })
                             });
                             let entity2 = entity.clone();
@@ -424,7 +437,7 @@ impl Render for RotateView {
                             return;
                         }
                         let work = cx.background_executor().spawn(async move {
-                            rotate_pdf(engine.as_ref(), &input, pages, degrees, &output)
+                            rotate_pdf(engine.as_ref(), &input, pages, degrees, &output, pw.as_deref())
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

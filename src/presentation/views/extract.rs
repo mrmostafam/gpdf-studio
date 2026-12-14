@@ -25,6 +25,7 @@ pub struct ExtractView {
     extra_files: Vec<PathBuf>,
     output: Option<PathBuf>,
     range_input: Entity<TextInput>,
+    password_input: Entity<TextInput>,
     page_count: Option<u32>,
     thumbs: Vec<PathBuf>,
     show_thumbs: bool,
@@ -44,6 +45,7 @@ impl ExtractView {
             extra_files: Vec::new(),
             output: None,
             range_input: cx.new(|cx| TextInput::new_localized_with(cx, "e.g. 3,1-2,1 (order matters)", "مثال: 3,1-2,1 (الترتيب مهم)", false, &range_init)),
+            password_input: cx.new(|cx| TextInput::new_localized(cx, "Password (only if the PDF is encrypted)", "كلمة المرور (فقط لو الملف مشفر)", true)),
             page_count: None,
             thumbs: Vec::new(),
             show_thumbs: true,
@@ -186,6 +188,7 @@ impl Render for ExtractView {
         let extra_files = self.extra_files.clone();
         let output = self.output.clone();
         let range_input = self.range_input.clone();
+        let password_input = self.password_input.clone();
         let running = matches!(self.status, Status::Running);
         let selected_pages: Vec<u32> = PageRange::parse(range_input.read(cx).content())
             .map(|r| r.expand(self.page_count.unwrap_or(0)))
@@ -238,6 +241,14 @@ impl Render for ExtractView {
                     },
                 ))
             })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(field_label(i18n::tr("Password (only if the PDF is encrypted)", "كلمة المرور (فقط لو الملف مشفر)")))
+                    .child(crate::presentation::components::ui::text_field(password_input.clone(), crate::presentation::theme::Theme::FIELD_STD)),
+            )
             .child(
                 section_card(i18n::tr("Page Selection", "تحديد الصفحات"))
                     .child(field_label(i18n::tr(
@@ -292,6 +303,8 @@ impl Render for ExtractView {
                     running,
                     move |_, _, cx| {
                         let range_text = range_input.read(cx).content().trim().to_string();
+                        let pw_text = password_input.read(cx).content().trim().to_string();
+                        let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         let mut fail = |msg: String| {
                             entity.update(cx, |v, cx| {
                                 v.status = Status::Failed { message: msg, details: None };
@@ -326,7 +339,7 @@ impl Render for ExtractView {
                         if all_files.len() > 1 {
                             let work = cx.background_executor().spawn(async move {
                                 crate::presentation::components::ui::run_batch("Extract Pages", &all_files, "extracted", |input, output| {
-                                    extract_pages(engine.as_ref(), input, pages.clone(), output).map(|_| ())
+                                    extract_pages(engine.as_ref(), input, pages.clone(), output, pw.as_deref()).map(|_| ())
                                 })
                             });
                             let entity2 = entity.clone();
@@ -354,7 +367,7 @@ impl Render for ExtractView {
                             return;
                         }
                         let work = cx.background_executor().spawn(async move {
-                            extract_pages(engine.as_ref(), &input, pages, &output)
+                            extract_pages(engine.as_ref(), &input, pages, &output, pw.as_deref())
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {
