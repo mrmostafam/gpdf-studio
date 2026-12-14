@@ -125,7 +125,6 @@ impl Render for DecryptView {
         let remove_restrictions = self.remove_restrictions;
         let rr_entity = cx.entity();
         let running = matches!(self.status, Status::Running);
-        let is_ar = i18n::is_ar();
 
         div()
             .flex()
@@ -175,7 +174,7 @@ impl Render for DecryptView {
             .child(
                 section_card(i18n::tr("Decryption Options", "خيارات فك التشفير"))
                     .child(field_label(i18n::tr("Password", "كلمة المرور")))
-                    .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(password_input.clone()))
+                    .child(crate::presentation::components::ui::text_field(password_input.clone(), Theme::FIELD_STD))
                     .child(div().h(px(1.0)).w_full().bg(rgb(Theme::border())))
                     .child(toggle_switch(
                         "decrypt-rr",

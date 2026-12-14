@@ -13,14 +13,19 @@ pub struct EncryptReport {
 }
 
 /// Encrypt `input` (AES-256) into `output` with the given passwords/permissions.
+/// `confirm_pw` must repeat `user_pw` exactly (checked here, before any run).
 pub fn encrypt_pdf(
     engine: &dyn PdfEngine,
     input: &Path,
     output: &Path,
     user_pw: &str,
+    confirm_pw: &str,
     owner_pw: &str,
     permissions: Permissions,
 ) -> AppResult<EncryptReport> {
+    if user_pw != confirm_pw {
+        return Err(AppError::Other("User passwords do not match. Type the same password twice.".into()));
+    }
     if user_pw.is_empty() && owner_pw.is_empty() {
         return Err(AppError::Other("set a user password, an owner password, or both".into()));
     }
@@ -43,4 +48,43 @@ pub fn encrypt_pdf(
     };
     engine.run(&op)?;
     Ok(EncryptReport { output: output.to_path_buf(), warnings })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::engine::test_support::FakeEngine;
+
+    #[test]
+    fn mismatched_confirm_is_rejected_before_the_engine_runs() {
+        let fake = FakeEngine::default();
+        let r = encrypt_pdf(
+            &fake,
+            Path::new("in.pdf"),
+            Path::new("out.pdf"),
+            "secret123",
+            "secret124",
+            "owner456",
+            Permissions::preset_full(),
+        );
+        assert!(r.is_err(), "mismatched confirm must be an error");
+        assert!(fake.ops.lock().unwrap().is_empty(), "engine must not run on mismatch");
+    }
+
+    #[test]
+    fn matching_confirm_proceeds_and_owner_only_warns() {
+        let fake = FakeEngine::default();
+        let r = encrypt_pdf(
+            &fake,
+            Path::new("in.pdf"),
+            Path::new("out.pdf"),
+            "",
+            "",
+            "owner456",
+            Permissions::preset_full(),
+        )
+        .unwrap();
+        assert_eq!(fake.ops.lock().unwrap().len(), 1);
+        assert!(r.warnings.iter().any(|w| w.contains("No user password")), "{:?}", r.warnings);
+    }
 }

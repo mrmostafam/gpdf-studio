@@ -39,3 +39,39 @@ pub trait PdfEngine: Send + Sync {
     /// Clear any stale cancel request so the next run starts clean.
     fn reset_cancel(&self) {}
 }
+
+/// Test double recording every operation handed to the engine.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+    use std::sync::Mutex;
+
+    pub struct FakeEngine {
+        pub ops: Mutex<Vec<Operation>>,
+        exe: std::path::PathBuf,
+    }
+
+    impl Default for FakeEngine {
+        fn default() -> Self {
+            Self { ops: Mutex::new(Vec::new()), exe: std::path::PathBuf::from("qpdf") }
+        }
+    }
+
+    impl PdfEngine for FakeEngine {
+        fn run(&self, op: &Operation) -> AppResult<ProcessOutput> {
+            self.ops.lock().unwrap().push(op.clone());
+            Ok(ProcessOutput {
+                exit_code: 0,
+                stdout: "{\"pages\":[],\"encrypt\":{\"encrypted\":false}}".into(),
+                stdout_bytes: Vec::new(),
+                stderr: String::new(),
+            })
+        }
+        fn version(&self) -> (u32, u32, u32) {
+            (12, 4, 1)
+        }
+        fn executable(&self) -> &std::path::Path {
+            &self.exe
+        }
+    }
+}

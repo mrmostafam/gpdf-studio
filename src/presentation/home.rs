@@ -47,16 +47,6 @@ pub fn tool_card(entity: Entity<ShellView>, tool: Tool) -> impl IntoElement {
         );
     }
 
-    top = top.child(
-        Icon::new(if is_ar {
-            IconName::ChevronLeft
-        } else {
-            IconName::ChevronRight
-        })
-        .size(px(15.0))
-        .text_color(rgb(Theme::text_dim())),
-    );
-
     div()
         .id(format!("home-{}", tool.title()))
         .flex_1()
@@ -201,14 +191,6 @@ pub fn home(
             i18n::tr("Offline PDF tools", "أداة PDF محلية"),
             IconName::LayoutGrid,
             Theme::accent(),
-            None,
-        ))
-        .child(divider())
-        .child(stat(
-            "AES-256".into(),
-            i18n::tr("Zero-cloud privacy", "خصوصية محلية بالكامل"),
-            IconName::ShieldCheck,
-            Theme::info(),
             None,
         ));
 

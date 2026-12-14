@@ -295,7 +295,7 @@ impl Render for EncryptView {
                 ))
             })
             .child(
-                Theme::panel().p_4().child(toggle_switch(
+                Theme::panel().child(toggle_switch(
                     "enc-copymode",
                     i18n::tr("Copy encryption settings from another PDF", "نسخ إعدادات التشفير من ملف PDF آخر"),
                     copy_mode,
@@ -326,19 +326,19 @@ impl Render for EncryptView {
                         },
                     ))
                     .child(field_label(i18n::tr("Source file password (if encrypted)", "كلمة مرور المصدر (إن وُجدت)")))
-                    .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(copy_pw_input.clone())),
+                    .child(crate::presentation::components::ui::text_field(copy_pw_input.clone(), Theme::FIELD_STD)),
             );
         } else {
             root = root
                 .child(
                     section_card(i18n::tr("Passwords", "كلمات المرور"))
                         .child(field_label(i18n::tr("User password (opens the file)", "كلمة مرور المستخدم (لفتح الملف)")))
-                        .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(user_input.clone()))
-                        .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(confirm_input.clone()))
+                        .child(crate::presentation::components::ui::text_field(user_input.clone(), Theme::FIELD_STD))
+                        .child(crate::presentation::components::ui::text_field(confirm_input.clone(), Theme::FIELD_STD))
                         .child(strength)
                         .child(div().h(px(1.0)).w_full().bg(rgb(Theme::border())))
                         .child(field_label(i18n::tr("Owner password (changes restrictions)", "كلمة مرور المالك (لتغيير القيود)")))
-                        .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(owner_input.clone())),
+                        .child(crate::presentation::components::ui::text_field(owner_input.clone(), Theme::FIELD_STD)),
                 )
                 .child(
                     section_card(i18n::tr("Permissions", "الأذونات"))
@@ -460,7 +460,7 @@ impl Render for EncryptView {
                         let work = cx.background_executor().spawn(async move {
                             let permissions = std::sync::Arc::new(permissions);
                             crate::presentation::components::ui::run_batch("Encrypt PDF", &all_files, "encrypted", |input, output| {
-                                encrypt_pdf(engine.as_ref(), input, output, &user_pw, &owner_pw, (*permissions).clone()).map(|_| ())
+                                encrypt_pdf(engine.as_ref(), input, output, &user_pw, &confirm, &owner_pw, (*permissions).clone()).map(|_| ())
                             })
                         });
                         let entity2 = entity.clone();
@@ -500,7 +500,7 @@ impl Render for EncryptView {
                             )
                             .map(|r| EncryptReport { output: r.output, warnings: vec![] })
                         } else {
-                            encrypt_pdf(engine.as_ref(), &input, &output, &user_pw, &owner_pw, permissions)
+                            encrypt_pdf(engine.as_ref(), &input, &output, &user_pw, &confirm, &owner_pw, permissions)
                         }
                     });
                     let entity2 = entity.clone();

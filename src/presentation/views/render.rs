@@ -224,7 +224,7 @@ impl Render for RenderView {
                 c.child(
                     section_card(i18n::tr("Watermark", "علامة مائية"))
                         .child(field_label(i18n::tr("Watermark text", "نص العلامة المائية")))
-                        .child(div().max_w(gpui_kit::px(340.0)).child(self.watermark_input.clone()))
+                        .child(crate::presentation::components::ui::text_field(self.watermark_input.clone(), crate::presentation::theme::Theme::FIELD_STD))
                         .child(toggle_switch("ren-page-numbers", i18n::tr("Add page numbers", "إضافة أرقام الصفحات"), self.page_numbers, move |_, _, cx| {
                             pg_entity.update(cx, |v, cx| {
                                 v.page_numbers = !v.page_numbers;

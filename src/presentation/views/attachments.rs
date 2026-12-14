@@ -275,7 +275,6 @@ impl Render for AttachmentsView {
         let entity_copy = entity.clone();
         let output_copy = output.clone();
         let running = matches!(self.status, Status::Running);
-        let is_ar = i18n::is_ar();
 
         let entry_rows: Vec<_> = self
             .entries
@@ -300,9 +299,9 @@ impl Render for AttachmentsView {
                 },
             ))
             .child(field_label(i18n::tr("Displayed name (optional)", "الاسم المعروض (اختياري)")))
-            .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(filename_input.clone()))
+            .child(crate::presentation::components::ui::text_field(filename_input.clone(), Theme::FIELD_STD))
             .child(field_label(i18n::tr("Description (optional)", "الوصف (اختياري)")))
-            .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(desc_input.clone()));
+            .child(crate::presentation::components::ui::text_field(desc_input.clone(), Theme::FIELD_STD));
 
         let copy_card = section_card(i18n::tr("Copy Attachments from Another PDF", "نسخ المرفقات من ملف PDF آخر"))
             .child(file_row_id(
@@ -320,7 +319,7 @@ impl Render for AttachmentsView {
                 },
             ))
             .child(field_label(i18n::tr("Key prefix (optional)", "بادئة المفتاح (اختياري)")))
-            .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(prefix_input.clone()))
+            .child(crate::presentation::components::ui::text_field(prefix_input.clone(), Theme::FIELD_STD))
             .child(
                 rtl_row().child(button_with_icon(
                     "attach-copy",

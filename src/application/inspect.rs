@@ -39,10 +39,14 @@ pub fn qdf_export(
     let pw = password.filter(|p| !p.is_empty()).map(str::to_string);
     let op = Operation::Qdf { input: input.to_path_buf(), password: pw, output: output.to_path_buf() };
     engine.run(&op)?;
-    let preview = std::fs::read(output)
-        .map(|b| {
-            let text = String::from_utf8_lossy(&b);
-            text.chars().take(12_000).collect()
+    // Preview only the first chunk: QDF files of large PDFs can be huge,
+    // and reading the whole file just to show 12k characters wastes memory.
+    let preview = std::fs::File::open(output)
+        .map(|f| {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            let _ = f.take(64 * 1024).read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).chars().take(12_000).collect()
         })
         .unwrap_or_default();
     Ok(QdfReport { output: output.to_path_buf(), preview })

@@ -191,7 +191,7 @@ impl ShellView {
             last_saved_bounds: None,
             last_bounds_save: Instant::now(),
             info_view: cx.new(|cx| InfoView::new(cx, handle.clone())),
-            validate_view: cx.new(|_| ValidateView::new(handle.clone())),
+            validate_view: cx.new(|cx| ValidateView::new(cx, handle.clone())),
             merge_view: cx.new(|_| MergeView::new(handle.clone())),
             split_view: cx.new(|cx| SplitView::new(cx, handle.clone())),
             rotate_view: cx.new(|cx| RotateView::new(cx, handle.clone())),
@@ -289,7 +289,9 @@ impl ShellView {
     }
 
 
-    fn workspace(&self, cx: &mut Context<Self>, cols: usize) -> impl IntoElement {
+    /// Fixed page header (rendered outside the scroll area so it stays
+    /// visible while long tool pages scroll under it).
+    fn page_header(&self) -> impl IntoElement {
         let is_ar = i18n::is_ar();
         let accent = self.tool.category_accent();
 
@@ -326,7 +328,7 @@ impl ShellView {
                     .when(is_ar, |d| d.items_end())
                     .child(
                         div()
-                            .text_2xl()
+                            .text_xl()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(Theme::text()))
                             .child(i18n::tool_title(self.tool)),
@@ -353,14 +355,18 @@ impl ShellView {
                 )
             });
 
+        header
+    }
+
+    fn workspace(&self, cx: &mut Context<Self>, cols: usize) -> impl IntoElement {
+        let is_ar = i18n::is_ar();
+
         let mut page = div()
             .relative()
             .flex()
             .flex_col()
             .gap_4()
-            .when(is_ar, |d| d.text_right())
-            .child(header)
-            .child(div().h(px(1.0)).w_full().bg(rgb(Theme::border())));
+            .when(is_ar, |d| d.text_right());
 
         page = match self.tool {
             Tool::Home => page.child(crate::presentation::home::home(
@@ -575,14 +581,25 @@ impl Render for ShellView {
         if self.last_saved_bounds != Some(wb) && self.last_bounds_save.elapsed() > Duration::from_millis(800) {
             self.last_saved_bounds = Some(wb);
             self.last_bounds_save = Instant::now();
-            let mut s = config::load();
-            s.window = Some(config::WindowState {
-                x: f32::from(wb.origin.x),
-                y: f32::from(wb.origin.y),
-                width: f32::from(wb.size.width),
-                height: f32::from(wb.size.height),
-            });
-            let _ = config::save(&s);
+            // Persist off the UI thread: the locked load-modify-save touches
+            // disk and must not stall rendering.
+            let (x, y, w, h) = (
+                f32::from(wb.origin.x),
+                f32::from(wb.origin.y),
+                f32::from(wb.size.width),
+                f32::from(wb.size.height),
+            );
+            cx.spawn(async move |_, cx| {
+                let _ = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let _ = config::update_settings(|s| {
+                            s.window = Some(config::WindowState { x, y, width: w, height: h });
+                        });
+                    })
+                    .await;
+            })
+            .detach();
         }
         let entity = cx.entity();
         let is_ar = i18n::is_ar();
@@ -754,6 +771,19 @@ impl Render for ShellView {
                     ),
             );
         }
+        // Pinned header: stays put while the tool body scrolls beneath it.
+        main_col = main_col.child(
+            div().px_8().pt_5().child(
+                div()
+                    .w_full()
+                    .max_w(px(900.0))
+                    .when(is_ar, |d| d.ml_auto())
+                    .flex()
+                    .flex_col()
+                    .child(self.page_header())
+                    .child(div().h(px(1.0)).w_full().mt_4().bg(rgb(Theme::border()))),
+            ),
+        );
         main_col = main_col.child(
             div()
                 .relative()
@@ -767,7 +797,7 @@ impl Render for ShellView {
                         .overflow_y_scroll()
                         .on_drop::<ExternalPaths>(Self::drop_handler(entity.clone()))
                         .child(
-                            div().px_8().py_6().child(
+                            div().px_8().py_4().child(
                                 div()
                                     .w_full()
                                     .max_w(px(900.0))
@@ -783,6 +813,7 @@ impl Render for ShellView {
         root.child(crate::presentation::titlebar::titlebar(
             entity.clone(),
             self.sidebar_collapsed,
+            if vw >= px(980.0) { 320.0 } else { 200.0 },
         ))
         .child(row)
         .on_drop::<ExternalPaths>(Self::drop_handler(drop_entity))

@@ -21,6 +21,10 @@ pub struct QpdfEngine {
     version: (u32, u32, u32),
     runner: Arc<dyn ProcessRunner>,
     cancel: Arc<AtomicBool>,
+    /// One operation at a time: every view shares this engine (and its
+    /// single cancel token), so overlapping runs would cancel or poison
+    /// each other. The second caller is rejected until the first finishes.
+    running: Arc<AtomicBool>,
 }
 
 impl QpdfEngine {
@@ -34,6 +38,7 @@ impl QpdfEngine {
             version,
             runner,
             cancel: Arc::new(AtomicBool::new(false)),
+            running: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -136,6 +141,19 @@ impl PdfEngine for QpdfEngine {
     }
 
     fn run(&self, op: &Operation) -> AppResult<ProcessOutput> {
+        if self.running.swap(true, Ordering::SeqCst) {
+            return Err(AppError::Other(
+                "another operation is already running; cancel it or wait for it to finish".into(),
+            ));
+        }
+        let result = self.run_guarded(op);
+        self.running.store(false, Ordering::SeqCst);
+        result
+    }
+}
+
+impl QpdfEngine {
+    fn run_guarded(&self, op: &Operation) -> AppResult<ProcessOutput> {
         // A token still set from before this run (preset/cancel pressed
         // while idle) aborts immediately and clears itself, so it can
         // never poison more than this one call.
@@ -148,27 +166,41 @@ impl PdfEngine for QpdfEngine {
         }
         result
     }
-}
 
-impl QpdfEngine {
     fn run_inner(&self, op: &Operation) -> AppResult<ProcessOutput> {
         Self::validate_paths(op)?;
 
         // Info update is two-step: export v2 JSON, merge the edited fields
         // into the /Info object, then apply with --update-from-json.
-        if let Operation::UpdateInfo { input, output, fields } = op {
-            let export = Operation::Info { input: input.clone(), password: None };
-            let export_args = build(&export, &BuildCtx::default())?;
-            let exported = self.runner.run_cancellable(&self.exe, &export_args, &self.cancel)?;
-            let exported = map_result(&export, exported)?;
-            let upd = crate::infrastructure::qpdf::parse::build_info_update_json(&exported.stdout, fields)?;
-            let tmp = self.write_temp(&upd)?;
+        if let Operation::UpdateInfo { input, output, fields, password } = op {
+            // Encrypted inputs: both steps authenticate via the same temp
+            // password file (never argv), cleaned up on every path.
+            let pw_path = match password.as_deref().filter(|p| !p.is_empty()) {
+                Some(pw) => Some(self.write_temp(pw)?),
+                None => None,
+            };
+            let ctx = BuildCtx { password_file: pw_path.clone() };
             let result = (|| {
-                let args = crate::infrastructure::qpdf::commands::transform::update_info_args(input, output, &tmp);
+                let export = Operation::Info { input: input.clone(), password: password.clone() };
+                let export_args = build(&export, &ctx)?;
+                let exported = self.runner.run_cancellable(&self.exe, &export_args, &self.cancel)?;
+                let exported = map_result(&export, exported)?;
+                let upd = crate::infrastructure::qpdf::parse::build_info_update_json(&exported.stdout, fields)?;
+                let tmp = self.write_temp(&upd)?;
+                let args = crate::infrastructure::qpdf::commands::transform::update_info_args(
+                    input,
+                    output,
+                    &tmp,
+                    pw_path.as_deref(),
+                );
                 let out = self.runner.run_cancellable(&self.exe, &args, &self.cancel)?;
-                map_result(op, out)
+                let mapped = map_result(op, out);
+                Self::cleanup(&tmp);
+                mapped
             })();
-            Self::cleanup(&tmp);
+            if let Some(p) = &pw_path {
+                Self::cleanup(p);
+            }
             return result;
         }
 
@@ -179,6 +211,7 @@ impl QpdfEngine {
             Operation::Info { password: Some(pw), .. } => Some(pw.as_str()),
             Operation::Validate { password: Some(pw), .. } => Some(pw.as_str()),
             Operation::Inspect { password: Some(pw), .. } => Some(pw.as_str()),
+            Operation::SetPageLabels { password: Some(pw), .. } => Some(pw.as_str()),
             Operation::Qdf { password: Some(pw), .. } => Some(pw.as_str()),
             _ => None,
         };
@@ -198,7 +231,8 @@ impl QpdfEngine {
 
         // Encrypt (and any future secret-bearing op): whole argv via @argfile
         // so passwords never appear in the process argument list.
-        if op.secret().is_some() {
+        let secrets = op.secrets();
+        if !secrets.is_empty() {
             let content = args
                 .iter()
                 .map(|a| a.to_string_lossy().into_owned())
@@ -209,7 +243,7 @@ impl QpdfEngine {
                 let argv: Vec<OsString> = vec![OsString::from(format!("@{}", arg_path.display()))];
                 let out = self.runner.run_cancellable(&self.exe, &argv, &self.cancel)?;
                 let mut out = map_result(op, out)?;
-                out.stderr = redact(&out.stderr, op.secret());
+                out.stderr = redact(&out.stderr, &secrets);
                 Ok(out)
             })();
             Self::cleanup(&arg_path);
@@ -228,6 +262,19 @@ mod tests {
     use crate::infrastructure::qpdf::runner::FakeRunner;
     use std::path::PathBuf;
 
+    /// Runner that blocks briefly so tests can overlap two engine runs.
+    struct BlockingRunner {
+        started: Arc<AtomicBool>,
+    }
+
+    impl ProcessRunner for BlockingRunner {
+        fn run(&self, _exe: &Path, _args: &[OsString]) -> AppResult<ProcessOutput> {
+            self.started.store(true, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            Ok(ProcessOutput { exit_code: 0, stdout: String::new(), stdout_bytes: Vec::new(), stderr: String::new() })
+        }
+    }
+
     #[test]
     fn encrypt_hides_password_in_argfile() {
         let dir = std::env::temp_dir();
@@ -242,6 +289,7 @@ mod tests {
             version: (12, 4, 1),
             runner: fake.clone() as Arc<dyn ProcessRunner>,
             cancel: Arc::new(AtomicBool::new(false)),
+            running: Arc::new(AtomicBool::new(false)),
         };
         let op = Operation::Encrypt {
             input: input.clone(),
@@ -274,6 +322,89 @@ mod tests {
     }
 
     #[test]
+    fn encrypt_owner_only_password_still_uses_argfile() {
+        // Regression: with no user password, the owner password alone must
+        // still go through @argfile, never plain argv.
+        let dir = std::env::temp_dir();
+        let input = dir.join(format!("gpdf-test-owner-in-{}.pdf", std::process::id()));
+        std::fs::write(&input, b"%PDF-fake").unwrap();
+        let output = dir.join(format!("gpdf-test-owner-out-{}.pdf", std::process::id()));
+        let _ = std::fs::remove_file(&output);
+
+        let fake = Arc::new(FakeRunner::ok(""));
+        let engine = QpdfEngine {
+            exe: PathBuf::from("qpdf"),
+            version: (12, 4, 1),
+            runner: fake.clone() as Arc<dyn ProcessRunner>,
+            cancel: Arc::new(AtomicBool::new(false)),
+            running: Arc::new(AtomicBool::new(false)),
+        };
+        let op = Operation::Encrypt {
+            input: input.clone(),
+            output: output.clone(),
+            user_pw: String::new(),
+            owner_pw: "s3cret-owner".into(),
+            permissions: Permissions::preset_full(),
+        };
+        engine.run(&op).unwrap();
+
+        let seen = fake.seen_args.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1, "argv must be only the @argfile, got {seen:?}");
+        assert!(seen[0].to_string_lossy().starts_with('@'));
+        let argfile = fake.seen_argfile.lock().unwrap().clone().unwrap();
+        assert!(argfile.contains("--owner-password=s3cret-owner"), "owner password lives in argfile");
+
+        let _ = std::fs::remove_file(&input);
+    }
+
+    #[test]
+    fn second_concurrent_run_is_rejected_while_first_is_running() {
+        // All views share one engine (and one cancel token), so overlapping
+        // runs must be refused instead of cancelling/interfering with
+        // each other.
+        let dir = std::env::temp_dir();
+        let input = dir.join(format!("gpdf-test-busy-{}.pdf", std::process::id()));
+        std::fs::write(&input, b"%PDF-fake").unwrap();
+
+        let started = Arc::new(AtomicBool::new(false));
+        let engine: Arc<dyn PdfEngine> = Arc::new(QpdfEngine {
+            exe: PathBuf::from("qpdf"),
+            version: (12, 4, 1),
+            runner: Arc::new(BlockingRunner { started: started.clone() }),
+            cancel: Arc::new(AtomicBool::new(false)),
+            running: Arc::new(AtomicBool::new(false)),
+        });
+        let op = Operation::Info { input: input.clone(), password: None };
+
+        let first = {
+            let engine = engine.clone();
+            let op = op.clone();
+            std::thread::spawn(move || engine.run(&op))
+        };
+        // Wait until the first run is inside the (blocking) runner.
+        for _ in 0..200 {
+            if started.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(started.load(Ordering::SeqCst), "first run never started");
+
+        let second = engine.run(&op);
+        match second {
+            Err(AppError::Other(msg)) => {
+                assert!(msg.contains("already running"), "unexpected error: {msg}");
+            }
+            other => panic!("second concurrent run must be rejected, got {other:?}"),
+        }
+        assert!(first.join().unwrap().is_ok(), "first run must still succeed");
+        // Guard released: a later run proceeds.
+        assert!(engine.run(&op).is_ok());
+
+        let _ = std::fs::remove_file(&input);
+    }
+
+    #[test]
     fn cancelled_token_aborts_run_and_clears_for_next() {
         use crate::application::PdfEngine as _;
         let dir = std::env::temp_dir();
@@ -284,6 +415,7 @@ mod tests {
             version: (12, 4, 1),
             runner: Arc::new(FakeRunner::ok("")) as Arc<dyn ProcessRunner>,
             cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            running: Arc::new(AtomicBool::new(false)),
         };
         let op = Operation::Info { input: input.clone(), password: None };
         engine.request_cancel();
@@ -324,6 +456,7 @@ mod tests {
                 ("Title".to_string(), "Live Title".to_string()),
                 ("Author".to_string(), "Live Author".to_string()),
             ],
+            password: None,
         };
         engine.run(&upd).unwrap();
         let back = engine
@@ -337,6 +470,7 @@ mod tests {
             input: out1.clone(),
             output: out2.clone(),
             specs: vec!["1:r".to_string()],
+            password: None,
         };
         engine.run(&labels).unwrap();
         assert!(out2.is_file());
@@ -353,6 +487,7 @@ mod tests {
             version: (12, 4, 1),
             runner: Arc::new(FakeRunner::ok("")) as Arc<dyn ProcessRunner>,
             cancel: Arc::new(AtomicBool::new(false)),
+            running: Arc::new(AtomicBool::new(false)),
         };
         let op = Operation::Info { input: PathBuf::from("definitely-missing-xyz.pdf"), password: None };
         assert!(matches!(engine.run(&op), Err(AppError::InputMissing { .. })));

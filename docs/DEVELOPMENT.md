@@ -24,8 +24,14 @@ See `ARCHITECTURE.md`. Rules: ≤ ~200 lines/file, no `unwrap` in production pat
 secrets never in argv/logs, presentation never builds QPDF flags.
 
 ## Distribution
-Single binary (`gpdf-studio[.exe]`). QPDF is **not** bundled by default;
-the locator checks, in order: user-configured path → file beside our exe →
-PATH → `C:\Program Files\qpdf*\bin`. To ship a self-contained folder, copy
-`qpdf.exe` (and its DLLs, if any) next to `gpdf-studio.exe` — no code change.
-QPDF is Apache-2.0; include its license when redistributing.
+- **Installer** (`scripts/build-installer.ps1`): self-contained setup embedding
+  the app, QPDF, Pdfium, and the VC++ runtime (payload staged into
+  `installer/payload/`; the Pdfium download is SHA-256-pinned and verified).
+  `-Sign -CertThumbprint <t>` code-signs the setup exe.
+- **Portable zip** (`scripts/package-windows.ps1 [-WithQpdf]`): the app plus
+  `pdfium.dll` always; QPDF and its DLLs only with `-WithQpdf`.
+
+Both scripts locate Visual Studio via `vswhere`. Without a bundled copy, the
+QPDF locator checks, in order: user-configured path → file beside our exe →
+PATH → `C:\Program Files\qpdf*\bin`. QPDF is Apache-2.0; its license is
+included in both packages.

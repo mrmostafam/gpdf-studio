@@ -6,13 +6,13 @@ use gpui_kit::component::Icon;
 use gpui_kit::{div, prelude::*, px, rgb, rgba, Context, FontWeight, MouseButton, Render, Window};
 
 use crate::application::{EngineHandle, PdfEngine};
-use crate::infrastructure::config::{load as load_settings, save as save_settings, Settings};
+use crate::infrastructure::config::{load as load_settings, update_settings};
 use crate::infrastructure::qpdf::{QpdfEngine, StdRunner};
 use crate::presentation::components::button::{
     button_with_icon, segmented_group, segmented_option, toggle_switch,
 };
 use crate::presentation::components::file_row::file_row;
-use crate::presentation::components::ui::{field_label, kv_row, rtl_row, section_card};
+use crate::presentation::components::ui::{field_label, kv_row, rtl_row, section_card, status_error, status_success};
 use crate::presentation::i18n;
 use crate::presentation::theme::{AccentPreset, Theme};
 
@@ -39,23 +39,28 @@ impl SettingsView {
         }
     }
 
-    fn prefs(&self) -> Settings {
-        // Load-modify-save so recent files/history survive a settings change.
+    /// Apply this view's fields onto the persisted settings as one locked
+    /// update, so recent files/history written concurrently survive.
+    fn persist(&self) -> std::io::Result<()> {
         let preset = Theme::accent_preset();
-        let mut s = load_settings();
-        s.qpdf_path = self.chosen.clone();
-        s.lang = Some("en".into());
-        s.theme = Some(self.theme_mode.clone());
-        s.open_output_after = self.open_output;
-        s.reduce_motion = self.reduce_motion;
-        s.accent_system = Some(preset == AccentPreset::System);
-        s.accent_preset = Some(preset.key().into());
-        s
+        let chosen = self.chosen.clone();
+        let theme = self.theme_mode.clone();
+        let open_output = self.open_output;
+        let reduce_motion = self.reduce_motion;
+        update_settings(move |s| {
+            s.qpdf_path = chosen;
+            s.lang = Some("en".into());
+            s.theme = Some(theme);
+            s.open_output_after = open_output;
+            s.reduce_motion = reduce_motion;
+            s.accent_system = Some(preset == AccentPreset::System);
+            s.accent_preset = Some(preset.key().into());
+        })
     }
 
     fn apply_accent(&mut self, preset: AccentPreset) {
         Theme::set_accent_preset(preset);
-        match save_settings(&self.prefs()) {
+        match self.persist() {
             Ok(()) => self.message = Some((i18n::tr("Preferences saved.", "تم حفظ التفضيلات."), true)),
             Err(e) => {
                 self.message = Some((
@@ -72,7 +77,7 @@ impl SettingsView {
     fn apply_reduce_motion(&mut self, value: bool) {
         self.reduce_motion = value;
         Theme::set_reduce_motion(value);
-        match save_settings(&self.prefs()) {
+        match self.persist() {
             Ok(()) => self.message = Some((i18n::tr("Preferences saved.", "تم حفظ التفضيلات."), true)),
             Err(e) => {
                 self.message = Some((
@@ -88,7 +93,7 @@ impl SettingsView {
 
     fn apply_open_output(&mut self, value: bool) {
         self.open_output = value;
-        match save_settings(&self.prefs()) {
+        match self.persist() {
             Ok(()) => self.message = Some((i18n::tr("Preferences saved.", "تم حفظ التفضيلات."), true)),
             Err(e) => {
                 self.message = Some((
@@ -110,7 +115,7 @@ impl SettingsView {
             _ => true,
         };
         Theme::set_dark(dark);
-        match save_settings(&self.prefs()) {
+        match self.persist() {
             Ok(()) => self.message = Some((i18n::tr("Preferences saved.", "تم حفظ التفضيلات."), true)),
             Err(e) => {
                 self.message = Some((
@@ -126,8 +131,7 @@ impl SettingsView {
 
     fn apply(&mut self, chosen: Option<PathBuf>) {
         self.chosen = chosen.clone();
-        let settings = self.prefs();
-        if let Err(e) = save_settings(&settings) {
+        if let Err(e) = self.persist() {
             self.message = Some((
                 i18n::shape_if_ar(&format!(
                     "{}: {e}",
@@ -429,20 +433,11 @@ impl Render for SettingsView {
             .child(shortcuts_card);
 
         if let Some((msg, ok)) = &self.message {
-            let color = if *ok { Theme::success() } else { Theme::error() };
-            let bg = if *ok { Theme::success_tint() } else { Theme::error_tint() };
-            root = root.child(
-                div()
-                    .px_4()
-                    .py_2p5()
-                    .rounded_md()
-                    .bg(rgba(bg))
-                    .border_1()
-                    .border_color(rgba(Theme::with_alpha(color, 0x66)))
-                    .text_sm()
-                    .text_color(rgb(color))
-                    .child(msg.clone()),
-            );
+            root = root.child(if *ok {
+                status_success("settings", msg.clone(), None, None)
+            } else {
+                status_error("settings", msg.clone(), None, false, None)
+            });
         }
         root
     }

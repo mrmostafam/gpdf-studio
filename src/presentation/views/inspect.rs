@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::{div, prelude::*, px, rgb, ClipboardItem, Context, Entity, Render, Task, Window};
+use gpui_kit::{div, prelude::*, rgb, ClipboardItem, Context, Entity, Render, Task, Window};
 
 use crate::application::{qdf_export, run_inspect, EngineHandle};
 use crate::domain::error::AppError;
@@ -231,7 +231,6 @@ impl Render for InspectView {
         let object_input = self.object_input.clone();
         let mode = self.mode;
         let running = matches!(self.status, Status::Running);
-        let is_ar = i18n::is_ar();
 
         let modes = [
             Mode::Pages,
@@ -260,7 +259,7 @@ impl Render for InspectView {
                 "Password (only if encrypted)",
                 "كلمة المرور (للمشفّرات فقط)",
             )))
-            .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(password_input.clone()));
+            .child(crate::presentation::components::ui::text_field(password_input.clone(), Theme::FIELD_STD));
 
         if mode.needs_object() {
             query_card = query_card
@@ -268,7 +267,7 @@ impl Render for InspectView {
                     "Object id (e.g. 3,0 or trailer)",
                     "معرّف الكائن (مثال 3,0 أو trailer)",
                 )))
-                .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(object_input.clone()));
+                .child(crate::presentation::components::ui::text_field(object_input.clone(), Theme::FIELD_STD));
         }
 
         let mut root = div()

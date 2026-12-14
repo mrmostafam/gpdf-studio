@@ -79,11 +79,66 @@ fn settings_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("gpdf-studio").join("settings.json"))
 }
 
-/// Load settings; missing/corrupt file yields defaults.
+/// Load settings; missing/corrupt file yields defaults. Results are cached
+/// by (path, mtime, length) so render paths can call this per frame without
+/// re-reading the file; `save_to` refreshes the cache entry it just wrote.
 pub fn load() -> Settings {
-    let Some(path) = settings_path() else { return Settings::default() };
-    let Ok(text) = std::fs::read_to_string(&path) else { return Settings::default() };
+    match settings_path() {
+        Some(path) => load_cached(&path),
+        None => Settings::default(),
+    }
+}
+
+static LOAD_CACHE: std::sync::Mutex<Option<(PathBuf, std::time::SystemTime, u64, Settings)>> =
+    std::sync::Mutex::new(None);
+
+fn load_cached(path: &std::path::Path) -> Settings {
+    let stamp = std::fs::metadata(path).and_then(|m| Ok((m.modified()?, m.len())));
+    if let Ok((mtime, len)) = stamp {
+        let cache = LOAD_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((p, m, l, s)) = &*cache {
+            if p.as_path() == path && *m == mtime && *l == len {
+                return s.clone();
+            }
+        }
+    }
+    let settings = load_from(path);
+    if let Ok((mtime, len)) = std::fs::metadata(path).and_then(|m| Ok((m.modified()?, m.len()))) {
+        let mut cache = LOAD_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        *cache = Some((path.to_path_buf(), mtime, len, settings.clone()));
+    }
+    settings
+}
+
+fn cache_store(path: &std::path::Path, settings: &Settings) {
+    if let Ok((mtime, len)) = std::fs::metadata(path).and_then(|m| Ok((m.modified()?, m.len()))) {
+        let mut cache = LOAD_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        *cache = Some((path.to_path_buf(), mtime, len, settings.clone()));
+    }
+}
+
+fn load_from(path: &std::path::Path) -> Settings {
+    let Ok(text) = std::fs::read_to_string(path) else { return Settings::default() };
     serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).unwrap_or_default()
+}
+
+/// Serializes load-modify-save cycles so concurrent writers (UI thread and
+/// background batch threads) cannot clobber each other's updates.
+static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Load, mutate, and save settings as one locked step.
+pub fn update_settings(f: impl FnOnce(&mut Settings)) -> std::io::Result<()> {
+    match settings_path() {
+        Some(path) => update_at(&path, f),
+        None => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no config dir")),
+    }
+}
+
+fn update_at(path: &std::path::Path, f: impl FnOnce(&mut Settings)) -> std::io::Result<()> {
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = load_from(path);
+    f(&mut s);
+    save_to(path, &s)
 }
 
 #[cfg(test)]
@@ -115,17 +170,78 @@ mod tests {
         assert_eq!(v.len(), HISTORY_CAP);
         assert_eq!(v[0].tool, "t24");
     }
+
+    fn temp_settings_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("gpdf-config-test-{tag}-{}.json", std::process::id()))
+    }
+
+    #[test]
+    fn save_to_is_atomic_and_roundtrips_without_temp_leftovers() {
+        let path = temp_settings_path("atomic");
+        let dir = path.parent().unwrap().to_path_buf();
+        let mut s = Settings::default();
+        s.theme = Some("light".into());
+        push_recent(&mut s.recent_files, PathBuf::from("a.pdf"));
+
+        save_to(&path, &s).unwrap();
+
+        assert_eq!(load_from(&path), s);
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".tmp") && n.contains("gpdf-config-test-atomic"))
+            .collect();
+        assert!(leftovers.is_empty(), "temp files left behind: {leftovers:?}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn load_from_corrupt_or_missing_yields_defaults() {
+        let path = temp_settings_path("corrupt");
+        std::fs::write(&path, b"{not json").unwrap();
+        assert_eq!(load_from(&path), Settings::default());
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(load_from(&temp_settings_path("missing")), Settings::default());
+    }
+
+    #[test]
+    fn load_cached_sees_latest_save() {
+        let path = temp_settings_path("cached");
+        let mut s = Settings::default();
+        s.theme = Some("light".into());
+        save_to(&path, &s).unwrap();
+        assert_eq!(load_cached(&path), s);
+        s.theme = Some("dark".into());
+        save_to(&path, &s).unwrap();
+        assert_eq!(load_cached(&path).theme.as_deref(), Some("dark"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn update_at_accumulates_instead_of_clobbering() {
+        let path = temp_settings_path("update");
+        let _ = std::fs::remove_file(&path);
+        update_at(&path, |s| s.theme = Some("dark".into())).unwrap();
+        update_at(&path, |s| push_recent(&mut s.recent_files, PathBuf::from("b.pdf"))).unwrap();
+        let s = load_from(&path);
+        assert_eq!(s.theme.as_deref(), Some("dark"));
+        assert_eq!(s.recent_files, vec![PathBuf::from("b.pdf")]);
+        let _ = std::fs::remove_file(&path);
+    }
 }
 
-/// Save settings, creating the config directory as needed.
-pub fn save(settings: &Settings) -> std::io::Result<()> {
-    let Some(path) = settings_path() else {
-        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no config dir"));
-    };
+/// Write settings atomically: serialize to a sibling temp file, then rename
+/// over the target, so a crash mid-write can never leave corrupt JSON.
+fn save_to(path: &std::path::Path, settings: &Settings) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let text = serde_json::to_string_pretty(settings)
         .map_err(|e| std::io::Error::other(e.to_string()))?;
-    std::fs::write(&path, text)
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)?;
+    cache_store(path, settings);
+    Ok(())
 }

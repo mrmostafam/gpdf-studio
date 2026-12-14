@@ -20,8 +20,8 @@ pub fn button(
     let fg = if primary { Theme::on_accent() } else { Theme::text() };
     div()
         .id(id.into())
-        .px_4()
-        .py_2()
+        .when(primary, |d| d.px_5().py_2p5())
+        .when(!primary, |d| d.px_4().py_2())
         .rounded_md()
         .flex()
         .flex_row()
@@ -80,8 +80,8 @@ pub fn button_with_icon_state(
     };
     let mut el = div()
         .id(id.into())
-        .px_4()
-        .py_2()
+        .when(primary, |d| d.px_5().py_2p5())
+        .when(!primary, |d| d.px_4().py_2())
         .rounded_md()
         .flex()
         .when(i18n::is_ar(), |d| d.flex_row_reverse())
@@ -184,7 +184,7 @@ pub fn toggle_switch(
 ) -> impl IntoElement {
     let track_bg = if checked { Theme::accent() } else { Theme::control_bg() };
     let track_border = if checked { Theme::accent() } else { Theme::border_strong() };
-    let thumb_bg = if checked { Theme::on_accent() } else { Theme::text_muted() };
+    let thumb_bg = if checked { 0xffffff } else { Theme::text_muted() };
     let mut row = div()
         .id(id.into())
         .w_full()

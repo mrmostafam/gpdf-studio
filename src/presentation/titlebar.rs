@@ -6,7 +6,7 @@ use crate::presentation::i18n;
 use crate::presentation::shell::{ShellView, TogglePalette};
 use crate::presentation::theme::Theme;
 
-pub fn titlebar(entity: Entity<ShellView>, sidebar_collapsed: bool) -> impl IntoElement {
+pub fn titlebar(entity: Entity<ShellView>, sidebar_collapsed: bool, search_width: f32) -> impl IntoElement {
     let is_ar = i18n::is_ar();
     let toggle_entity = entity.clone();
 
@@ -51,7 +51,7 @@ pub fn titlebar(entity: Entity<ShellView>, sidebar_collapsed: bool) -> impl Into
 
     let mut search_pill = div()
         .id("win-search")
-        .w(px(320.0))
+        .w(px(search_width))
         .px_3()
         .py(px(5.0))
         .rounded_full()

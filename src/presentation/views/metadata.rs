@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::{div, prelude::*, px, Context, Entity, Render, Task, Window};
+use gpui_kit::{div, prelude::*, Context, Entity, Render, Task, Window};
 
 use crate::application::{get_metadata, set_page_labels, update_metadata, EngineHandle, MetadataReport};
 use crate::domain::error::AppError;
@@ -43,6 +43,7 @@ pub struct MetadataView {
     keywords_input: Entity<TextInput>,
     creator_input: Entity<TextInput>,
     labels_input: Entity<TextInput>,
+    password_input: Entity<TextInput>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -64,6 +65,14 @@ impl MetadataView {
             keywords_input: text(cx, "Keywords, comma separated"),
             creator_input: text(cx, "Creator application"),
             labels_input: text(cx, "1:r, 5:D"),
+            password_input: cx.new(|cx| {
+                TextInput::new_localized(
+                    cx,
+                    "Password (only if the PDF is encrypted)",
+                    "كلمة المرور (فقط لو الملف مشفر)",
+                    true,
+                )
+            }),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -88,13 +97,21 @@ impl MetadataView {
         // Prefill the fields with the file's current /Info values.
         if let Some(engine) = self.engine.lock().unwrap().clone() {
             let entity = cx.entity();
+            let pw_text = self.password_input.read(cx).content().trim().to_string();
+            let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
+            let guard_path = path.clone();
             cx.spawn(async move |_, cx| {
                 let fields = cx
                     .background_executor()
-                    .spawn(async move { get_metadata(engine.as_ref(), &path) })
+                    .spawn(async move { get_metadata(engine.as_ref(), &path, pw.as_deref()) })
                     .await;
                 let _ = cx.update(|cx| {
                     entity.update(cx, |v, cx| {
+                        // Drop stale prefill if the user picked another file.
+                        if v.picked.as_deref() != Some(guard_path.as_path()) {
+                            cx.notify();
+                            return;
+                        }
                         if let Ok(fields) = fields {
                             for (key, value) in &fields {
                                 if let Some(input) = v.field_input(key) {
@@ -188,8 +205,8 @@ impl Render for MetadataView {
         let keywords_input = self.keywords_input.clone();
         let creator_input = self.creator_input.clone();
         let labels_input = self.labels_input.clone();
+        let password_input = self.password_input.clone();
         let running = matches!(self.status, Status::Running);
-        let is_ar = i18n::is_ar();
 
         let mut root = div()
             .flex()
@@ -237,6 +254,18 @@ impl Render for MetadataView {
             });
 
         root = root.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(field_label(i18n::tr(
+                    "Password (only if the PDF is encrypted)",
+                    "كلمة المرور (فقط لو الملف مشفر)",
+                )))
+                .child(crate::presentation::components::ui::text_field(password_input.clone(), crate::presentation::theme::Theme::FIELD_STD)),
+        );
+
+        root = root.child(
             section_card(i18n::tr("What to edit", "ماذا تحرّر"))
                 .child(segmented_group()
                     .child(Self::mode_button(cx.entity(), Mode::Metadata, i18n::tr("Document info", "معلومات المستند"), mode == Mode::Metadata))
@@ -249,7 +278,7 @@ impl Render for MetadataView {
                 let input = self.field_input(key).unwrap();
                 card = card
                     .child(field_label(i18n::tr(key, key)))
-                    .child(div().max_w(px(420.0)).when(is_ar, |d| d.ml_auto()).child(input));
+                    .child(crate::presentation::components::ui::text_field(input, crate::presentation::theme::Theme::FIELD_WIDE));
             }
             root = root.child(card);
         } else {
@@ -259,7 +288,7 @@ impl Render for MetadataView {
                         "Label specs (page:type/start/prefix, comma separated)",
                         "مواصفات التسمية (صفحة:نوع/بداية/بادئة، مفصولة بفاصلة)",
                     )))
-                    .child(div().max_w(px(420.0)).when(is_ar, |d| d.ml_auto()).child(self.labels_input.clone()))
+                    .child(crate::presentation::components::ui::text_field(self.labels_input.clone(), crate::presentation::theme::Theme::FIELD_WIDE))
                     .child(div().text_xs().child(i18n::tr(
                         "Types: D = 1,2,3 · r = i,ii,iii · R = I,II,III · a/A = letters. Example: 1:r, 5:D numbers the first four pages in roman, then arabic from page 5.",
                         "الأنواع: D = 1,2,3 · r = i,ii,iii · R = I,II,III · a/A = حروف. مثال: 1:r, 5:D يجعل أول أربع صفحات بأرقام رومانية ثم عربية من صفحة 5.",
@@ -311,6 +340,8 @@ impl Render for MetadataView {
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty())
                         .collect();
+                    let pw_text = password_input.read(cx).content().trim().to_string();
+                    let password = if pw_text.is_empty() { None } else { Some(pw_text) };
                     let mut fail = |msg: String| {
                         entity.update(cx, |v, cx| {
                             v.status = Status::Failed { message: msg, details: None };
@@ -335,8 +366,8 @@ impl Render for MetadataView {
                     }
                     let work = cx.background_executor().spawn(async move {
                         match mode {
-                            Mode::Metadata => update_metadata(engine.as_ref(), &input, &output, fields),
-                            Mode::Labels => set_page_labels(engine.as_ref(), &input, &output, specs),
+                            Mode::Metadata => update_metadata(engine.as_ref(), &input, &output, fields, password.as_deref()),
+                            Mode::Labels => set_page_labels(engine.as_ref(), &input, &output, specs, password.as_deref()),
                         }
                     });
                     let entity2 = entity.clone();

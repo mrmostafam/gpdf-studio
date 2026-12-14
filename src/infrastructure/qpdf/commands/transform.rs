@@ -30,7 +30,7 @@ pub fn build(op: &Operation, ctx: &BuildCtx) -> AppResult<Vec<OsString>> {
         }
         Operation::Inspect { input, kind, .. } => Ok(with_pw(ctx, inspect_args(input, kind))),
         Operation::Qdf { input, output, .. } => Ok(with_pw(ctx, vec![os("--qdf"), os_of(input), os_of(output)])),
-        Operation::SetPageLabels { input, output, specs } => Ok(set_page_labels(input, output, specs)),
+        Operation::SetPageLabels { input, output, specs, .. } => Ok(with_pw(ctx, set_page_labels(input, output, specs))),
         Operation::UpdateInfo { .. } => Err(AppError::Other("update-info is handled by the engine".into())),
         _ => Err(AppError::Other("not a transform operation".into())),
     }
@@ -72,12 +72,22 @@ fn set_page_labels(input: &std::path::Path, output: &std::path::Path, specs: &[S
 }
 
 /// Second step of an info update: apply a prepared v2 update JSON file.
-pub fn update_info_args(input: &std::path::Path, output: &std::path::Path, json_file: &std::path::Path) -> Vec<OsString> {
-    vec![
-        os_of(input),
-        flag("--update-from-json", json_file.display()),
-        os_of(output),
-    ]
+/// `password_file` (when the input is encrypted) is prepended like any
+/// other password-bearing op — the password itself never enters argv.
+pub fn update_info_args(
+    input: &std::path::Path,
+    output: &std::path::Path,
+    json_file: &std::path::Path,
+    password_file: Option<&std::path::Path>,
+) -> Vec<OsString> {
+    let mut args = Vec::new();
+    if let Some(p) = password_file {
+        args.push(flag("--password-file", p.display()));
+    }
+    args.push(os_of(input));
+    args.push(flag("--update-from-json", json_file.display()));
+    args.push(os_of(output));
+    args
 }
 
 fn inspect_args(input: &std::path::Path, kind: &InspectKind) -> Vec<OsString> {
@@ -337,17 +347,29 @@ mod tests {
             input: PathBuf::from("in.pdf"),
             output: PathBuf::from("out.pdf"),
             specs: vec!["1:r".to_string(), "5:D".to_string()],
+            password: None,
         };
         assert_eq!(
             strs(&build(&op, &BuildCtx::default()).unwrap()),
             ["--set-page-labels", "1:r", "5:D", "--", "in.pdf", "out.pdf"]
         );
+        // With a password file, labels prepend it (never the password itself).
+        let ctx = BuildCtx { password_file: Some(PathBuf::from("pw.txt")) };
+        assert_eq!(strs(&build(&op, &ctx).unwrap())[0], "--password-file=pw.txt");
         let args = strs(&update_info_args(
             &PathBuf::from("in.pdf"),
             &PathBuf::from("out.pdf"),
             &PathBuf::from("upd.json"),
+            None,
         ));
         assert_eq!(args, ["in.pdf", "--update-from-json=upd.json", "out.pdf"]);
+        let args = strs(&update_info_args(
+            &PathBuf::from("in.pdf"),
+            &PathBuf::from("out.pdf"),
+            &PathBuf::from("upd.json"),
+            Some(&PathBuf::from("pw.txt")),
+        ));
+        assert_eq!(args, ["--password-file=pw.txt", "in.pdf", "--update-from-json=upd.json", "out.pdf"]);
     }
 
     #[test]

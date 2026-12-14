@@ -8,7 +8,8 @@ domain/            pure models & rules (no GPUI, no processes)
   error.rs         AppError: user message + expandable technical details
   operation.rs     Operation enum (pure data), permissions, object-stream mode
   page_range.rs    QPDF page-range parse/validate/render (+ unit tests)
-application/       use cases over traits (PdfEngine, FileStore) — Phase 3+
+application/       use cases over the PdfEngine trait (one module per tool;
+                   Render/Extract talks to Pdfium directly — the one exception)
 infrastructure/    QPDF locator/runner/command builders, config, logging, platform
 presentation/      GPUI shell, sidebar, components, theme tokens, per-tool views
 ```

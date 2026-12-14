@@ -250,7 +250,7 @@ impl Render for OptimizeView {
                     .gap_1p5()
                     .when(is_ar, |d| d.items_end())
                     .child(field_label(i18n::tr("Compression level", "مستوى الضغط")))
-                    .child(div().w(px(220.0)).child(level_input.clone())),
+                    .child(crate::presentation::components::ui::text_field(level_input.clone(), Theme::FIELD_SHORT)),
             )
             .child(div().h(px(1.0)).w_full().bg(rgb(Theme::border())))
             .child(toggle_switch(
@@ -272,7 +272,7 @@ impl Render for OptimizeView {
                         .gap_1p5()
                         .when(is_ar, |d| d.items_end())
                         .child(field_label(i18n::tr("JPEG quality (0-100)", "جودة JPEG (0-100)")))
-                        .child(div().w(px(220.0)).child(jpeg_input.clone())),
+                        .child(crate::presentation::components::ui::text_field(jpeg_input.clone(), Theme::FIELD_SHORT)),
                 )
             });
 
@@ -370,26 +370,18 @@ impl Render for OptimizeView {
                             fail(i18n::shape_if_ar(&AppError::QpdfNotFound.user_message()));
                             return;
                         };
-                        let level: Option<u8> = if level_text.is_empty() {
-                            None
-                        } else {
-                            match level_text.parse::<u8>() {
-                                Ok(n) if (1..=9).contains(&n) => Some(n),
-                                _ => {
-                                    fail(i18n::tr("Compression level must be 1-9 or blank.", "مستوى الضغط يجب أن يكون 1-9 أو فارغًا."));
-                                    return;
-                                }
+                        let level: Option<u8> = match crate::application::parse_compression_level(&level_text) {
+                            Ok(v) => v,
+                            Err(_) => {
+                                fail(i18n::tr("Compression level must be 1-9 or blank.", "مستوى الضغط يجب أن يكون 1-9 أو فارغًا."));
+                                return;
                             }
                         };
-                        let jpeg: Option<u8> = if jpeg_text.is_empty() {
-                            None
-                        } else {
-                            match jpeg_text.parse::<u8>() {
-                                Ok(n) if n <= 100 => Some(n),
-                                _ => {
-                                    fail(i18n::tr("JPEG quality must be 0-100 or blank.", "جودة JPEG يجب أن تكون 0-100 أو فارغة."));
-                                    return;
-                                }
+                        let jpeg: Option<u8> = match crate::application::parse_jpeg_quality(&jpeg_text) {
+                            Ok(v) => v,
+                            Err(_) => {
+                                fail(i18n::tr("JPEG quality must be 0-100 or blank.", "جودة JPEG يجب أن تكون 0-100 أو فارغة."));
+                                return;
                             }
                         };
                         crate::presentation::components::ui::save_last_options("optimize", serde_json::json!({"linearize": linearize, "object_streams": match object_streams { ObjectStreams::Generate => "Generate", ObjectStreams::Preserve => "Preserve", ObjectStreams::Disable => "Disable" }, "recompress": recompress, "images": images, "level": level_text, "jpeg": jpeg_text}));

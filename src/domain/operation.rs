@@ -21,8 +21,8 @@ pub enum Operation {
     CopyAttachments { input: PathBuf, source: PathBuf, prefix: Option<String>, output: PathBuf },
     Inspect { input: PathBuf, password: Option<String>, kind: InspectKind },
     Qdf { input: PathBuf, password: Option<String>, output: PathBuf },
-    UpdateInfo { input: PathBuf, output: PathBuf, fields: Vec<(String, String)> },
-    SetPageLabels { input: PathBuf, output: PathBuf, specs: Vec<String> },
+    UpdateInfo { input: PathBuf, output: PathBuf, fields: Vec<(String, String)>, password: Option<String> },
+    SetPageLabels { input: PathBuf, output: PathBuf, specs: Vec<String>, password: Option<String> },
     Decrypt { input: PathBuf, output: PathBuf, password: String, remove_restrictions: bool },
     Optimize { input: PathBuf, output: PathBuf, linearize: bool, object_streams: ObjectStreams, recompress_flate: bool, compression_level: Option<u8>, optimize_images: bool, jpeg_quality: Option<u8> },
 }
@@ -172,6 +172,28 @@ mod tests {
     }
 
     #[test]
+    fn encrypt_owner_only_password_is_still_a_secret() {
+        // Owner-only encryption (no user password) must still route through
+        // the @argfile path: the owner password must never reach argv.
+        let op = Operation::Encrypt {
+            input: PathBuf::from("in.pdf"),
+            output: PathBuf::from("out.pdf"),
+            user_pw: String::new(),
+            owner_pw: "owner-secret".into(),
+            permissions: Permissions::preset_full(),
+        };
+        assert_eq!(op.secrets(), vec!["owner-secret"]);
+        let both = Operation::Encrypt {
+            input: PathBuf::from("in.pdf"),
+            output: PathBuf::from("out.pdf"),
+            user_pw: "open".into(),
+            owner_pw: "owner-secret".into(),
+            permissions: Permissions::preset_full(),
+        };
+        assert_eq!(both.secrets(), vec!["open", "owner-secret"], "both passwords must be redacted");
+    }
+
+    #[test]
     fn optimize_presets_match_their_names() {
         let balanced = OptimizeSettings::balanced();
         assert!(balanced.linearize);
@@ -189,17 +211,24 @@ mod tests {
 }
 
 impl Operation {
-    /// The password that must never appear in argv/logs, if this op has one.
-    pub fn secret(&self) -> Option<&str> {
+    /// Every password that must never appear in argv/logs. Encrypt carries
+    /// two (user + owner); owner-only encryption must stay secret too, or
+    /// the engine would pass it on the command line.
+    pub fn secrets(&self) -> Vec<&str> {
         match self {
-            Self::Encrypt { user_pw, .. } if !user_pw.is_empty() => Some(user_pw),
-            Self::Decrypt { password, .. } => Some(password),
-            Self::CopyEncryption { source_password: Some(pw), .. } => Some(pw.as_str()),
+            Self::Encrypt { user_pw, owner_pw, .. } => [user_pw.as_str(), owner_pw.as_str()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect(),
+            Self::Decrypt { password, .. } => vec![password.as_str()],
+            Self::CopyEncryption { source_password: Some(pw), .. } => vec![pw.as_str()],
             Self::Info { password: Some(pw), .. }
             | Self::Validate { password: Some(pw), .. }
             | Self::Inspect { password: Some(pw), .. }
-            | Self::Qdf { password: Some(pw), .. } => Some(pw.as_str()),
-            _ => None,
+            | Self::UpdateInfo { password: Some(pw), .. }
+            | Self::SetPageLabels { password: Some(pw), .. }
+            | Self::Qdf { password: Some(pw), .. } => vec![pw.as_str()],
+            _ => Vec::new(),
         }
     }
 }

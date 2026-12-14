@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::{div, prelude::*, px, Context, Entity, Render, Task, Window};
+use gpui_kit::{div, prelude::*, Context, Entity, Render, Task, Window};
 
 use crate::application::{split_pdf, EngineHandle, SplitReport};
 use crate::domain::error::AppError;
@@ -182,7 +182,7 @@ impl Render for SplitView {
         if mode == Mode::Grouped {
             options = options
                 .child(field_label(i18n::tr("Pages per file", "صفحات لكل ملف")))
-                .child(div().w(px(180.0)).when(is_ar, |d| d.ml_auto()).child(per_file_input.clone()));
+                .child(crate::presentation::components::ui::text_field(per_file_input.clone(), crate::presentation::theme::Theme::FIELD_SHORT));
         }
 
         options = options
@@ -190,7 +190,7 @@ impl Render for SplitView {
                 "File name pattern (%d = page number)",
                 "نمط اسم الملف (%d = رقم الصفحة)",
             )))
-            .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(template_input.clone()));
+            .child(crate::presentation::components::ui::text_field(template_input.clone(), crate::presentation::theme::Theme::FIELD_STD));
 
         div()
             .flex()

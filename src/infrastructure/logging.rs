@@ -6,10 +6,23 @@ pub fn init() {
     let _ = fmt().with_env_filter(filter).try_init();
 }
 
-/// Replace any secret occurrence in `text` — safe to log stderr/args afterwards.
-pub fn redact(text: &str, secret: Option<&str>) -> String {
-    match secret.filter(|s| !s.is_empty()) {
-        Some(s) => text.replace(s, "***"),
-        None => text.to_string(),
+/// Replace every secret occurrence in `text` — safe to log stderr/args afterwards.
+pub fn redact(text: &str, secrets: &[&str]) -> String {
+    let mut out = text.to_string();
+    for s in secrets.iter().filter(|s| !s.is_empty()) {
+        out = out.replace(s, "***");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact;
+
+    #[test]
+    fn redacts_every_secret_and_ignores_empty() {
+        assert_eq!(redact("a=open b=owner", &["open", "owner"]), "a=*** b=***");
+        assert_eq!(redact("plain", &[]), "plain");
+        assert_eq!(redact("plain", &[""]), "plain", "empty secret must not blank the text");
     }
 }

@@ -45,7 +45,7 @@ impl PageRange {
         if total == 0 {
             return Vec::new();
         }
-        let mut excluded: Vec<u32> = Vec::new();
+        let mut excluded: std::collections::HashSet<u32> = std::collections::HashSet::new();
         for seg in &self.0 {
             if let Segment::Exclude(inner) = seg {
                 excluded.extend(expand_segment(inner, total));

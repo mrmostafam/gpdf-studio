@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::{div, prelude::*, px, Context, Entity, Render, Task, Window};
+use gpui_kit::{div, prelude::*, Context, Entity, Render, Task, Window};
 
 use crate::application::{organize_pdf, EngineHandle, OrganizeReport};
 use crate::domain::error::AppError;
@@ -76,6 +76,12 @@ impl OrganizeView {
                         let _ = cx.update(|cx| {
                             let entity2 = entity.clone();
                             entity.update(cx, |v, cx| {
+                                // Drop stale results: the user may already
+                                // have picked a different file.
+                                if v.picked.as_deref() != Some(thumbs_path.as_path()) {
+                                    cx.notify();
+                                    return;
+                                }
                                 if let Ok(n) = count {
                                     v.page_count = n;
                                     if let Some(n) = n {
@@ -83,8 +89,10 @@ impl OrganizeView {
                                             v.show_thumbs = false;
                                         }
                                         if v.show_thumbs {
-                                            crate::presentation::components::ui::spawn_thumbnails(cx, entity2, thumbs_path, n, |view: &mut OrganizeView, thumbs| {
-                                                view.thumbs = thumbs;
+                                            crate::presentation::components::ui::spawn_thumbnails(cx, entity2, thumbs_path, n, |view: &mut OrganizeView, for_input, thumbs| {
+                                                if view.picked.as_deref() == Some(for_input) {
+                                                    view.thumbs = thumbs;
+                                                }
                                             });
                                         }
                                     }
@@ -108,8 +116,10 @@ impl OrganizeView {
         if on && self.thumbs.is_empty() {
             if let (Some(n), Some(picked)) = (self.page_count, self.picked.clone()) {
                 let entity = cx.entity();
-                crate::presentation::components::ui::spawn_thumbnails(cx, entity, picked, n, |view: &mut OrganizeView, thumbs| {
-                    view.thumbs = thumbs;
+                crate::presentation::components::ui::spawn_thumbnails(cx, entity, picked, n, |view: &mut OrganizeView, for_input, thumbs| {
+                    if view.picked.as_deref() == Some(for_input) {
+                        view.thumbs = thumbs;
+                    }
                 });
             }
         }
@@ -177,7 +187,6 @@ impl Render for OrganizeView {
         let output = self.output.clone();
         let range_input = self.range_input.clone();
         let running = matches!(self.status, Status::Running);
-        let is_ar = i18n::is_ar();
         let selected_pages: Vec<u32> = PageRange::parse(range_input.read(cx).content())
             .map(|r| r.expand(self.page_count.unwrap_or(0)))
             .unwrap_or_default();
@@ -235,7 +244,7 @@ impl Render for OrganizeView {
                         "Pages to keep, in order",
                         "الصفحات المحتفظ بها بالترتيب",
                     )))
-                    .child(div().max_w(px(360.0)).when(is_ar, |d| d.ml_auto()).child(range_input.clone()))
+                    .child(crate::presentation::components::ui::text_field(range_input.clone(), crate::presentation::theme::Theme::FIELD_STD))
                     .child(crate::presentation::components::ui::page_range_chips(range_input.clone(), self.page_count, "org"))
                     .child(crate::presentation::components::ui::page_range_hint(range_input.read(cx).content(), self.page_count))
                     .child(toggle_switch("org-show-thumbs", i18n::tr("Show page previews", "إظهار معاينة الصفحات"), self.show_thumbs, {

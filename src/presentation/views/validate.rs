@@ -10,8 +10,9 @@ use crate::domain::validate::{ValidationReport, ValidationStatus};
 use crate::presentation::components::button::{action_button, button_with_icon};
 use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::picked_file_card;
+use crate::presentation::components::text_input::TextInput;
 use crate::presentation::components::ui::{
-    rtl_row, status_error, status_idle,
+    field_label, rtl_row, status_error, status_idle, text_field,
 };
 use crate::presentation::i18n;
 use crate::presentation::theme::Theme;
@@ -27,6 +28,7 @@ enum Status {
 pub struct ValidateView {
     engine: EngineHandle,
     picked: Option<PathBuf>,
+    password_input: gpui_kit::Entity<TextInput>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -35,10 +37,18 @@ pub struct ValidateView {
 const MAX_LINES: usize = 40;
 
 impl ValidateView {
-    pub fn new(engine: EngineHandle) -> Self {
+    pub fn new(cx: &mut Context<Self>, engine: EngineHandle) -> Self {
         Self {
             engine,
             picked: None,
+            password_input: cx.new(|cx| {
+                TextInput::new_localized(
+                    cx,
+                    "Password (only if the PDF is encrypted)",
+                    "كلمة المرور (فقط لو الملف مشفر)",
+                    true,
+                )
+            }),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -189,6 +199,7 @@ impl Render for ValidateView {
         let clear_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
         let picked = self.picked.clone();
+        let password_input = self.password_input.clone();
         let running = matches!(self.status, Status::Running);
 
         div()
@@ -236,6 +247,17 @@ impl Render for ValidateView {
                 ))
             })
             .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(field_label(i18n::tr(
+                        "Password (only if the PDF is encrypted)",
+                        "كلمة المرور (فقط لو الملف مشفر)",
+                    )))
+                    .child(text_field(password_input.clone(), Theme::FIELD_STD)),
+            )
+            .child(
                 rtl_row().gap_3().items_center().child(action_button(
                     "validate",
                     Icon::new(IconName::ShieldCheck),
@@ -266,8 +288,10 @@ impl Render for ValidateView {
                             });
                             return;
                         };
+                        let pw_text = password_input.read(cx).content().trim().to_string();
+                        let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         let work = cx.background_executor().spawn(async move {
-                            validate(engine.as_ref(), &path)
+                            validate(engine.as_ref(), &path, pw.as_deref())
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

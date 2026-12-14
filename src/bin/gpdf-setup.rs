@@ -263,19 +263,40 @@ fn install_to(
                 .to_string(),
         );
     }
+    // Every payload file must be a real staged file, not an empty
+    // placeholder from a plain `cargo build` (these fail late and cryptically
+    // at runtime, e.g. an empty qpdf.exe breaks version detection).
+    for (name, bytes) in PAYLOAD.iter() {
+        if bytes.is_empty() {
+            return Err(format!(
+                "Bundled payload file is missing or empty: {name}. \
+                 Rebuild the installer with scripts\\build-installer.ps1."
+            ));
+        }
+    }
     std::fs::create_dir_all(dir)
         .map_err(|e| format!("Cannot create folder {}: {e}", dir.display()))?;
 
+    // Write each file to a temp sibling then rename over the target, so a
+    // failed/interrupted install never leaves a truncated file in place.
     let total = PAYLOAD.len() as f32;
     for (i, (name, bytes)) in PAYLOAD.iter().enumerate() {
         progress(i as f32 / total, name);
-        std::fs::write(dir.join(name), bytes).map_err(|e| {
-            if *name == "gpdf-studio.exe" {
-                format!("Cannot write {name}: {e}. Close GPDF Studio and try again.")
-            } else {
-                format!("Cannot write {name}: {e}")
-            }
-        })?;
+        let tmp = dir.join(format!("{name}.tmp"));
+        let dest = dir.join(name);
+        let write_err = std::fs::write(&tmp, bytes)
+            .and_then(|()| std::fs::rename(&tmp, &dest))
+            .map_err(|e| {
+                if *name == "gpdf-studio.exe" {
+                    format!("Cannot write {name}: {e}. Close GPDF Studio and try again.")
+                } else {
+                    format!("Cannot write {name}: {e}")
+                }
+            });
+        if let Err(e) = write_err {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
     }
 
     progress(0.9, "uninstall.exe");
@@ -1278,6 +1299,44 @@ mod tests {
             detect_mode(&["--quiet".to_string()], "gpdf-setup.exe"),
             Mode::Install
         );
+    }
+
+    /// Collect the quoted tokens in `text` between two markers (the payload
+    /// file lists in build.rs / build-installer.ps1 use bare quoted lines).
+    fn quoted_between(text: &str, start: &str, end: &str, quote: char) -> std::collections::BTreeSet<String> {
+        let from = text.find(start).unwrap_or_else(|| panic!("marker not found: {start}"));
+        let rest = &text[from..];
+        let upto = rest.find(end).unwrap_or_else(|| panic!("end marker not found: {end}"));
+        rest[..upto]
+            .split(quote)
+            .skip(1)
+            .step_by(2)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn payload_lists_stay_in_sync() {
+        // The payload file list lives in three places (here, build.rs, and
+        // build-installer.ps1); drift means a DLL silently missing from the
+        // shipped installer. Guard it.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let payload_names: std::collections::BTreeSet<String> =
+            PAYLOAD.iter().map(|(n, _)| n.to_string()).collect();
+
+        let build_rs = std::fs::read_to_string(root.join("build.rs")).unwrap();
+        let build_set = quoted_between(&build_rs, "SETUP_PAYLOAD", "];", '"');
+        assert_eq!(build_set, payload_names, "build.rs SETUP_PAYLOAD drifted from PAYLOAD");
+
+        let ps1 = std::fs::read_to_string(root.join("scripts/build-installer.ps1")).unwrap();
+        let ps1_set = quoted_between(&ps1, "$payloadFiles = @(", ")", '\'');
+        let expected: std::collections::BTreeSet<String> = payload_names
+            .iter()
+            .filter(|n| !matches!(n.as_str(), "gpdf-studio.exe" | "pdfium.dll" | "QPDF-LICENSE.txt"))
+            .cloned()
+            .collect();
+        assert_eq!(ps1_set, expected, "build-installer.ps1 payloadFiles drifted from PAYLOAD");
     }
 
     #[test]

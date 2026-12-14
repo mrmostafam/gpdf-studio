@@ -25,7 +25,7 @@ pub use copy_encryption::{copy_encryption, CopyEncryptionReport};
 pub use decrypt::{decrypt_pdf, DecryptReport};
 pub use extract::{extract_pages, ExtractReport};
 pub use overlay::{overlay_pdf, OverlayReport};
-pub use optimize::{optimize_pdf, OptimizeReport};
+pub use optimize::{optimize_pdf, parse_compression_level, parse_jpeg_quality, OptimizeReport};
 pub use encrypt::{encrypt_pdf, EncryptReport};
 pub use engine::{engine_handle, EngineHandle, PdfEngine, ProcessOutput};
 pub use info::{get_info, get_info_with_password, get_page_count};

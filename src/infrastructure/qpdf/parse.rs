@@ -6,9 +6,9 @@ use crate::infrastructure::logging::redact;
 /// Map a finished QPDF run to `Ok(output)` or a typed error.
 /// Exit codes (verified against qpdf 12.x): 0 clean, 2 errors, 3 warnings only.
 pub fn map_result(op: &Operation, mut out: ProcessOutput) -> AppResult<ProcessOutput> {
-    let secret = op.secret();
-    out.stderr = redact(&out.stderr, secret);
-    out.stdout = redact(&out.stdout, secret);
+    let secrets = op.secrets();
+    out.stderr = redact(&out.stderr, &secrets);
+    out.stdout = redact(&out.stdout, &secrets);
     match out.exit_code {
         0 | 3 => Ok(out),
         2 => Err(classify(op, &out)),
@@ -20,7 +20,7 @@ fn classify(op: &Operation, out: &ProcessOutput) -> AppError {
     let s = out.stderr.to_lowercase();
     // qpdf says "invalid password" both when none was given and when the
     // given one is wrong; only the latter is IncorrectPassword.
-    if s.contains("invalid password") && op.secret().is_none() {
+    if s.contains("invalid password") && op.secrets().is_empty() {
         AppError::PasswordRequired
     } else if s.contains("invalid password") {
         AppError::IncorrectPassword

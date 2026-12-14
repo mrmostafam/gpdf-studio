@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::{div, prelude::*, px, Context, Entity, Render, Task, Window};
+use gpui_kit::{div, prelude::*, Context, Entity, Render, Task, Window};
 
 use crate::application::{overlay_pdf, EngineHandle, OverlayReport};
 use crate::domain::error::AppError;
@@ -181,12 +181,12 @@ impl Render for OverlayView {
                 "Stamp pages (blank = all)",
                 "صفحات الختم (فارغ = الكل)",
             )))
-            .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(from_input.clone()))
+            .child(crate::presentation::components::ui::text_field(from_input.clone(), crate::presentation::theme::Theme::FIELD_STD))
             .child(field_label(i18n::tr(
                 "Base pages to stamp (blank = matching)",
                 "صفحات الأساس المراد الختم عليها (فارغ = مطابقة)",
             )))
-            .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(to_input.clone()));
+            .child(crate::presentation::components::ui::text_field(to_input.clone(), crate::presentation::theme::Theme::FIELD_STD));
 
         div()
             .flex()

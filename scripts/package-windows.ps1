@@ -5,7 +5,19 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 
-$vcvars = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat'
+# Locate VS via vswhere (any install with the C++ tools), not a hardcoded path.
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$vsInstall = if (Test-Path $vswhere) {
+    & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+} else { $null }
+$vcvars = if ($vsInstall) {
+    Join-Path $vsInstall 'VC\Auxiliary\Build\vcvars64.bat'
+} else {
+    'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat'
+}
+if (-not (Test-Path $vcvars)) {
+    throw "vcvars64.bat not found: $vcvars. Install VS 2022 Build Tools with the C++ workload (see docs/DEVELOPMENT.md)."
+}
 Write-Host 'Building release...'
 cmd /c "`"$vcvars`" >nul 2>&1 && cargo build --release"
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
@@ -15,6 +27,27 @@ $stage = Join-Path $root "dist\gpdf-studio"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item "target\release\gpdf-studio.exe" $stage
+
+# Pdfium ships beside the app (the installer embeds it; the zip must too,
+# otherwise Render & Extract is broken in portable builds). Reuse the
+# hash-verified staged copy when present, else download with the same pin
+# build-installer.ps1 uses.
+$pdfiumStaged = Join-Path $root 'installer\payload\pdfium.dll'
+if ((Test-Path $pdfiumStaged) -and (Get-Item $pdfiumStaged).Length -gt 0) {
+    Copy-Item $pdfiumStaged $stage
+} else {
+    $tgz = Join-Path $env:TEMP 'gpdf-pdfium-win-x64.tgz'
+    Invoke-WebRequest -Uri 'https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8179/pdfium-win-x64.tgz' -OutFile $tgz
+    $expectedPdfiumHash = '836A77C9053F624839C66010CDDEA7B675628A36B8831D2330178BB169D241B6'
+    $actualPdfiumHash = (Get-FileHash $tgz -Algorithm SHA256).Hash
+    if ($actualPdfiumHash -ne $expectedPdfiumHash) {
+        throw "Pdfium archive hash mismatch: got $actualPdfiumHash, expected $expectedPdfiumHash"
+    }
+    $tmp = Join-Path $env:TEMP 'gpdf-pdfium-out'
+    New-Item -ItemType Directory -Force $tmp | Out-Null
+    tar -xzf $tgz -C $tmp bin/pdfium.dll
+    Copy-Item (Join-Path $tmp 'bin\pdfium.dll') $stage
+}
 
 if ($WithQpdf) {
     $qpdf = Get-Command qpdf -ErrorAction Stop

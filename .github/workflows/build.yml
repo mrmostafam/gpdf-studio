@@ -6,6 +6,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # The live QPDF/Pdfium round-trip tests skip silently without these,
+      # which would make CI green while proving nothing.
+      - name: Install QPDF
+        run: choco install qpdf -y --no-progress
+      - name: Stage Pdfium (hash-verified)
+        shell: pwsh
+        run: |
+          $tgz = Join-Path $env:TEMP 'pdfium-win-x64.tgz'
+          Invoke-WebRequest -Uri 'https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8179/pdfium-win-x64.tgz' -OutFile $tgz
+          $hash = (Get-FileHash $tgz -Algorithm SHA256).Hash
+          if ($hash -ne '836A77C9053F624839C66010CDDEA7B675628A36B8831D2330178BB169D241B6') {
+            throw "Pdfium archive hash mismatch: $hash"
+          }
+          $tmp = Join-Path $env:TEMP 'pdfium-out'
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          New-Item -ItemType Directory -Force installer\payload | Out-Null
+          tar -xzf $tgz -C $tmp bin/pdfium.dll
+          Copy-Item (Join-Path $tmp 'bin\pdfium.dll') installer\payload\pdfium.dll
       - run: cargo test
       - run: cargo build --release
   linux:
@@ -13,6 +31,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libfontconfig1-dev libssl-dev
+      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libfontconfig1-dev libssl-dev qpdf
       - run: cargo test
       - run: cargo build --release

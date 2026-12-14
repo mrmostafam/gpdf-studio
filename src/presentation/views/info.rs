@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::{div, prelude::*, px, rgb, Context, Entity, Render, Task, Window};
+use gpui_kit::{div, prelude::*, rgb, Context, Entity, Render, Task, Window};
 
 use crate::application::{get_info_with_password, EngineHandle};
 use crate::domain::error::AppError;
@@ -149,7 +149,6 @@ impl Render for InfoView {
         let picked = self.picked.clone();
         let password_input = self.password_input.clone();
         let running = matches!(self.status, Status::Running);
-        let is_ar = i18n::is_ar();
 
         div()
             .flex()
@@ -201,7 +200,7 @@ impl Render for InfoView {
                         "Password (only if the PDF is encrypted)",
                         "كلمة المرور (إذا كان PDF مشفرًا)",
                     )))
-                    .child(div().max_w(px(340.0)).when(is_ar, |d| d.ml_auto()).child(password_input.clone())),
+                    .child(crate::presentation::components::ui::text_field(password_input.clone(), Theme::FIELD_STD)),
             )
             .child(
                 rtl_row().gap_3().items_center().child(action_button(

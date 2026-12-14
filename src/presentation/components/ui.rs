@@ -19,9 +19,7 @@ use crate::presentation::theme::Theme;
 /// Remember `path` as recently opened (best-effort; load-modify-save so
 /// other settings fields are never clobbered).
 pub fn record_recent(path: &Path) {
-    let mut s = config::load();
-    config::push_recent(&mut s.recent_files, path.to_path_buf());
-    let _ = config::save(&s);
+    let _ = config::update_settings(|s| config::push_recent(&mut s.recent_files, path.to_path_buf()));
 }
 
 /// Remember one finished operation for the Home history list.
@@ -36,18 +34,17 @@ pub fn record_history_and_open(tool: &str, input: Option<&Path>, output: Option<
 }
 
 fn record_history_inner(tool: &str, input: Option<&Path>, output: Option<&Path>, ok: bool, open: bool) {
-    let mut s = config::load();
-    let should_open = open && ok && s.open_output_after;
-    config::push_history(
-        &mut s.history,
-        config::HistoryEntry {
-            tool: tool.to_string(),
-            input: input.map(Path::to_path_buf),
-            output: output.map(Path::to_path_buf),
-            ok,
-        },
-    );
-    let _ = config::save(&s);
+    let mut should_open = false;
+    let tool = tool.to_string();
+    let input_buf = input.map(Path::to_path_buf);
+    let output_buf = output.map(Path::to_path_buf);
+    let _ = config::update_settings(|s| {
+        should_open = open && ok && s.open_output_after;
+        config::push_history(
+            &mut s.history,
+            config::HistoryEntry { tool: tool.clone(), input: input_buf.clone(), output: output_buf.clone(), ok },
+        );
+    });
     if should_open {
         if let Some(out) = output {
             if out.exists() {
@@ -69,7 +66,25 @@ pub fn on_picked(output: &mut Option<PathBuf>, path: &Path, suffix: &str) {
 /// Live feedback line under a page-range field: parse/validation errors in
 /// red, otherwise a preview of the pages that will be selected.
 pub fn page_range_hint(text: &str, page_count: Option<u32>) -> gpui_kit::Div {
+    // The hint recomputes (including a full page expansion) on every render;
+    // memoize the last (text, page_count, language) result so repeat renders
+    // of an unchanged field are free.
+    thread_local! {
+        static HINT_CACHE: std::cell::RefCell<Option<(String, Option<u32>, bool, String, u32)>> =
+            const { std::cell::RefCell::new(None) };
+    }
     let trimmed = text.trim();
+    let ar = i18n::is_ar();
+    let cached = HINT_CACHE.with(|c| {
+        let g = c.borrow();
+        match &*g {
+            Some((t, pc, a, m, col)) if t == trimmed && *pc == page_count && *a == ar => Some((m.clone(), *col)),
+            _ => None,
+        }
+    });
+    if let Some((msg, color)) = cached {
+        return div().text_xs().text_color(rgb(color)).child(msg);
+    }
     let (msg, color) = if trimmed.is_empty() {
         let m = match page_count {
             Some(n) => format!(
@@ -103,6 +118,9 @@ pub fn page_range_hint(text: &str, page_count: Option<u32>) -> gpui_kit::Div {
             },
         }
     };
+    HINT_CACHE.with(|c| {
+        *c.borrow_mut() = Some((trimmed.to_string(), page_count, ar, msg.clone(), color));
+    });
     div().text_xs().text_color(rgb(color)).child(msg)
 }
 
@@ -273,9 +291,9 @@ pub fn extra_file_rows<T: 'static>(
 
 /// Persist a tool's last-used (non-sensitive) options for the next launch.
 pub fn save_last_options(tool: &str, value: serde_json::Value) {
-    let mut s = config::load();
-    s.last_options.insert(tool.to_string(), value);
-    let _ = config::save(&s);
+    let _ = config::update_settings(|s| {
+        s.last_options.insert(tool.to_string(), value);
+    });
 }
 
 /// Load a tool's saved options, if any.
@@ -299,26 +317,29 @@ pub fn thumb_dir_for(input: &Path) -> PathBuf {
 }
 
 /// Generate page thumbnails for `input` in the background and hand them to
-/// `apply` on the UI thread (empty vec on any failure).
+/// `apply` on the UI thread (empty vec on any failure). `apply` also receives
+/// the originating `input` path so callers can drop stale results when the
+/// user has already picked a different file.
 pub fn spawn_thumbnails<T: 'static>(
     cx: &mut gpui_kit::Context<T>,
     entity: Entity<T>,
     input: PathBuf,
     count: u32,
-    apply: fn(&mut T, Vec<PathBuf>),
+    apply: fn(&mut T, &Path, Vec<PathBuf>),
 ) {
     let dir = thumb_dir_for(&input);
+    let input_bg = input.clone();
     cx.spawn(async move |_, cx| {
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let thumbs = cx
             .background_executor()
             .spawn(async move {
-                crate::application::render_thumbnails(&input, count, &dir, &cancel)
+                crate::application::render_thumbnails(&input_bg, count, &dir, &cancel)
             })
             .await;
         let _ = cx.update(|cx| {
             entity.update(cx, |v, cx| {
-                apply(v, thumbs.unwrap_or_default());
+                apply(v, &input, thumbs.unwrap_or_default());
                 cx.notify();
             });
         });
@@ -453,6 +474,15 @@ pub fn run_status_panel<R>(
             status_error(id_prefix, message.clone(), details.clone(), show_details, toggle)
         }
     }
+}
+
+/// Standard single-line text field box at a `Theme::FIELD_*` width
+/// (replaces the repeated `max_w(px(340.0))` wrappers in tool views).
+pub fn text_field(input: Entity<TextInput>, width: f32) -> gpui_kit::Div {
+    div()
+        .max_w(px(width))
+        .when(i18n::is_ar(), |d| d.ml_auto())
+        .child(input)
 }
 
 /// Flex row that automatically mirrors to `flex_row_reverse` in Arabic RTL.

@@ -457,6 +457,7 @@ impl Render for TextInput {
             .cursor(gpui_kit::CursorStyle::IBeam)
             .bg(rgb(Theme::input_bg()))
             .border_1()
+            .when(focused, |d| d.shadow_sm())
             .border_color(rgb(if focused { Theme::accent() } else { Theme::border_strong() }))
             .rounded_md()
             .px_3()
