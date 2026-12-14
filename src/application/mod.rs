@@ -27,7 +27,7 @@ pub use extract::{extract_pages, ExtractReport};
 pub use overlay::{overlay_pdf, OverlayReport};
 pub use optimize::{optimize_pdf, parse_compression_level, parse_jpeg_quality, OptimizeReport};
 pub use encrypt::{encrypt_pdf, EncryptReport};
-pub use engine::{engine_handle, EngineHandle, PdfEngine, ProcessOutput};
+pub use engine::{engine_handle, EngineHandle, PdfEngine, ProcessOutput, ScopedEngine};
 pub use info::{get_info, get_info_with_password, get_page_count};
 pub use merge::{merge_pdfs, MergeReport};
 pub use metadata::{get_metadata, set_page_labels, update_metadata, MetadataReport};

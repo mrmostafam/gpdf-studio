@@ -31,18 +31,46 @@ pub trait PdfEngine: Send + Sync {
     fn version(&self) -> (u32, u32, u32);
     fn executable(&self) -> &std::path::Path;
 
-    /// Cancellation token observed by the running operation. Engines that
-    /// support cancellation return their live token; the default is a
-    /// throwaway token (cancellation unsupported).
-    fn cancel_token(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
-        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))
+    /// Run `op` observing the caller's cancellation token: when it flips,
+    /// the running operation aborts with `AppError::Cancelled`. Each view
+    /// owns one token per run, so overlapping operations on the shared
+    /// engine cancel independently. Default: token ignored (unsupported).
+    fn run_with(&self, op: &Operation, _cancel: &std::sync::atomic::AtomicBool) -> AppResult<ProcessOutput> {
+        self.run(op)
+    }
+}
+
+/// A `PdfEngine` facade binding a shared engine to one caller's cancel
+/// token. Views construct one per run and hand it to the use-case
+/// functions, so application signatures stay token-free while cancellation
+/// stays per-operation.
+pub struct ScopedEngine {
+    inner: std::sync::Arc<dyn PdfEngine>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ScopedEngine {
+    pub fn new(inner: std::sync::Arc<dyn PdfEngine>, cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+        Self { inner, cancel }
+    }
+}
+
+impl PdfEngine for ScopedEngine {
+    fn run(&self, op: &Operation) -> AppResult<ProcessOutput> {
+        self.inner.run_with(op, &self.cancel)
     }
 
-    /// Ask the currently running operation to abort (no-op by default).
-    fn request_cancel(&self) {}
+    fn run_with(&self, op: &Operation, cancel: &std::sync::atomic::AtomicBool) -> AppResult<ProcessOutput> {
+        self.inner.run_with(op, cancel)
+    }
 
-    /// Clear any stale cancel request so the next run starts clean.
-    fn reset_cancel(&self) {}
+    fn version(&self) -> (u32, u32, u32) {
+        self.inner.version()
+    }
+
+    fn executable(&self) -> &std::path::Path {
+        self.inner.executable()
+    }
 }
 
 /// Test double recording every operation handed to the engine.

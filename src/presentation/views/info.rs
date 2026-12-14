@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -29,6 +30,7 @@ pub struct InfoView {
     engine: EngineHandle,
     picked: Option<PathBuf>,
     password_input: Entity<TextInput>,
+    cancel: Arc<AtomicBool>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -40,6 +42,7 @@ impl InfoView {
             engine,
             picked: None,
             password_input: cx.new(|cx| TextInput::new_localized(cx, "Only needed for encrypted PDFs", "مطلوب فقط للملفات المشفرة", true)),
+            cancel: Arc::new(AtomicBool::new(false)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -65,9 +68,7 @@ impl InfoView {
                     "info-cancel",
                     move |_, _, cx| {
                         entity.update(cx, |v, cx| {
-                            if let Some(e) = v.engine.lock().unwrap().as_ref() {
-                                crate::application::PdfEngine::request_cancel(&**e);
-                            }
+                            v.cancel.store(true, Ordering::Relaxed);
                             cx.notify();
                         });
                     },
@@ -146,6 +147,7 @@ impl Render for InfoView {
         let browse_entity = cx.entity();
         let clear_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
+        let cancel_token = self.cancel.clone();
         let picked = self.picked.clone();
         let password_input = self.password_input.clone();
         let running = matches!(self.status, Status::Running);
@@ -234,8 +236,10 @@ impl Render for InfoView {
                             });
                             return;
                         };
+                        cancel_token.store(false, Ordering::Relaxed);
+                        let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());
                         let work = cx.background_executor().spawn(async move {
-                            get_info_with_password(engine.as_ref(), &path, Some(&password))
+                            get_info_with_password(&scoped, &path, Some(&password))
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

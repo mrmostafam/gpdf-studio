@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -39,6 +40,7 @@ pub struct AttachmentsView {
     copy_source: Option<PathBuf>,
     prefix_input: Entity<TextInput>,
     password_input: Entity<TextInput>,
+    cancel: Arc<AtomicBool>,
     entries: Vec<AttachmentEntry>,
     status: Status,
     show_details: bool,
@@ -58,6 +60,7 @@ impl AttachmentsView {
             copy_source: None,
             prefix_input: cx.new(|cx| TextInput::new_localized(cx, "Key prefix (optional)", "بادئة المفتاح (اختياري)", false)),
             password_input: cx.new(|cx| TextInput::new_localized(cx, "Password for the main PDF (only if encrypted)", "كلمة المرور للملف الرئيسي (فقط لو مشفر)", true)),
+            cancel: Arc::new(AtomicBool::new(false)),
             entries: Vec::new(),
             status: Status::Idle,
             show_details: false,
@@ -154,8 +157,9 @@ impl AttachmentsView {
                     let dest2 = dest.clone();
                     let pw_text = entity.read(cx).password_input.read(cx).content().trim().to_string();
                     let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
+                    let scoped = crate::application::ScopedEngine::new(engine.clone(), entity.read(cx).cancel.clone());
                     let work = cx.background_executor().spawn(async move {
-                        extract_attachment(engine.as_ref(), &pdf, &key, &dest2, pw.as_deref())
+                        extract_attachment(&scoped, &pdf, &key, &dest2, pw.as_deref())
                     });
                     let e2 = entity.clone();
                     entity.update(cx, |v, cx| {
@@ -208,9 +212,7 @@ impl AttachmentsView {
                     "attachments-cancel",
                     move |_, _, cx| {
                         entity.update(cx, |v, cx| {
-                            if let Some(e) = v.engine.lock().unwrap().as_ref() {
-                                crate::application::PdfEngine::request_cancel(&**e);
-                            }
+                            v.cancel.store(true, Ordering::Relaxed);
                             cx.notify();
                         });
                     },
@@ -278,6 +280,9 @@ impl Render for AttachmentsView {
         let password_add = password_input.clone();
         let password_copy = password_input.clone();
         let password_list = password_input.clone();
+        let cancel_add = self.cancel.clone();
+        let cancel_copy = self.cancel.clone();
+        let cancel_list = self.cancel.clone();
         let picked_copy = picked.clone();
         let engine_copy = engine.clone();
         let entity_copy = entity.clone();
@@ -363,8 +368,10 @@ impl Render for AttachmentsView {
                             return;
                         };
                         let prefix = if prefix.is_empty() { None } else { Some(prefix) };
+                        cancel_copy.store(false, Ordering::Relaxed);
+                        let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_copy.clone());
                         let work = cx.background_executor().spawn(async move {
-                            copy_attachments(engine.as_ref(), &pdf, &source, prefix, &output, pw.as_deref())
+                            copy_attachments(&scoped, &pdf, &source, prefix, &output, pw.as_deref())
                                 .map(|r| r.output)
                         });
                         let e2 = entity_copy.clone();
@@ -512,11 +519,13 @@ impl Render for AttachmentsView {
                             };
                             let fname = if fname.is_empty() { None } else { Some(fname) };
                             let desc = if desc.is_empty() { None } else { Some(desc) };
+                            cancel_add.store(false, Ordering::Relaxed);
+                            let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_add.clone());
                             let all_files: Vec<PathBuf> = picked_add.iter().cloned().chain(extra_files.iter().cloned()).collect();
                             if all_files.len() > 1 {
                                 let work = cx.background_executor().spawn(async move {
                                     crate::presentation::components::ui::run_batch("Attachments", &all_files, "with-attachment", |input, output| {
-                                        add_attachment(engine.as_ref(), input, &file, fname.clone(), desc.clone(), output, pw.as_deref()).map(|_| ())
+                                        add_attachment(&scoped, input, &file, fname.clone(), desc.clone(), output, pw.as_deref()).map(|_| ())
                                     })
                                 });
                                 let e2 = entity_add.clone();
@@ -544,7 +553,7 @@ impl Render for AttachmentsView {
                                 return;
                             }
                             let work = cx.background_executor().spawn(async move {
-                                add_attachment(engine.as_ref(), &pdf, &file, fname, desc, &output, pw.as_deref())
+                                add_attachment(&scoped, &pdf, &file, fname, desc, &output, pw.as_deref())
                                     .map(|r| r.output)
                             });
                             let e2 = entity_add.clone();
@@ -605,8 +614,10 @@ impl Render for AttachmentsView {
                             };
                             let pw_text = password_list.read(cx).content().trim().to_string();
                             let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
+                            cancel_list.store(false, Ordering::Relaxed);
+                            let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_list.clone());
                             let work = cx.background_executor().spawn(async move {
-                                list_attachments(engine.as_ref(), &pdf, pw.as_deref())
+                                list_attachments(&scoped, &pdf, pw.as_deref())
                             });
                             let e2 = entity_list.clone();
                             entity_list.update(cx, |v, cx| {

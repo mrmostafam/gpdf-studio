@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -44,6 +45,7 @@ pub struct MetadataView {
     creator_input: Entity<TextInput>,
     labels_input: Entity<TextInput>,
     password_input: Entity<TextInput>,
+    cancel: Arc<AtomicBool>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -73,6 +75,7 @@ impl MetadataView {
                     true,
                 )
             }),
+            cancel: Arc::new(AtomicBool::new(false)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -99,11 +102,13 @@ impl MetadataView {
             let entity = cx.entity();
             let pw_text = self.password_input.read(cx).content().trim().to_string();
             let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
+            self.cancel.store(false, Ordering::Relaxed);
+            let scoped = crate::application::ScopedEngine::new(engine.clone(), self.cancel.clone());
             let guard_path = path.clone();
             cx.spawn(async move |_, cx| {
                 let fields = cx
                     .background_executor()
-                    .spawn(async move { get_metadata(engine.as_ref(), &path, pw.as_deref()) })
+                    .spawn(async move { get_metadata(&scoped, &path, pw.as_deref()) })
                     .await;
                 let _ = cx.update(|cx| {
                     entity.update(cx, |v, cx| {
@@ -153,9 +158,7 @@ impl MetadataView {
                     "metadata-cancel",
                     move |_, _, cx| {
                         entity.update(cx, |v, cx| {
-                            if let Some(e) = v.engine.lock().unwrap().as_ref() {
-                                crate::application::PdfEngine::request_cancel(&**e);
-                            }
+                            v.cancel.store(true, Ordering::Relaxed);
                             cx.notify();
                         });
                     },
@@ -206,6 +209,7 @@ impl Render for MetadataView {
         let creator_input = self.creator_input.clone();
         let labels_input = self.labels_input.clone();
         let password_input = self.password_input.clone();
+        let cancel_token = self.cancel.clone();
         let running = matches!(self.status, Status::Running);
 
         let mut root = div()
@@ -364,10 +368,12 @@ impl Render for MetadataView {
                         fail(i18n::tr("Enter label specs, e.g. 1:r, 5:D.", "اكتب مواصفات التسمية، مثال 1:r, 5:D."));
                         return;
                     }
+                    cancel_token.store(false, Ordering::Relaxed);
+                    let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());
                     let work = cx.background_executor().spawn(async move {
                         match mode {
-                            Mode::Metadata => update_metadata(engine.as_ref(), &input, &output, fields, password.as_deref()),
-                            Mode::Labels => set_page_labels(engine.as_ref(), &input, &output, specs, password.as_deref()),
+                            Mode::Metadata => update_metadata(&scoped, &input, &output, fields, password.as_deref()),
+                            Mode::Labels => set_page_labels(&scoped, &input, &output, specs, password.as_deref()),
                         }
                     });
                     let entity2 = entity.clone();

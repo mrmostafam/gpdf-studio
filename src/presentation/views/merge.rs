@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -53,6 +54,7 @@ pub struct MergeView {
     files: Vec<PathBuf>,
     output: Option<PathBuf>,
     password_input: Entity<TextInput>,
+    cancel: Arc<AtomicBool>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -65,6 +67,7 @@ impl MergeView {
             files: Vec::new(),
             output: None,
             password_input: cx.new(|cx| TextInput::new_localized(cx, "Password if inputs are encrypted (same for all)", "كلمة المرور لو المدخلات مشفرة (نفسها للكل)", true)),
+            cancel: Arc::new(AtomicBool::new(false)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -212,7 +215,7 @@ impl MergeView {
 
     fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         let entity = cx.entity();
-        let engine_handle = self.engine.clone();
+        let cancel_token = self.cancel.clone();
         let cancel_entity = entity.clone();
         let toggle_entity = entity.clone();
         let show = self.show_details;
@@ -223,9 +226,7 @@ impl MergeView {
             &i18n::tr("Drag PDFs here or click Add PDFs, reorder as needed, choose an output file, then click Merge.", "اسحب ملفات PDF هنا أو اضغط إضافة، رتّبها كما تريد، اختر ملف الإخراج، ثم اضغط دمج."),
             &i18n::tr("Merging PDFs…", "جارٍ دمج الملفات…"),
             Some(("merge-cancel".to_string(), Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
-                if let Some(e) = engine_handle.lock().unwrap().as_ref() {
-                    crate::application::PdfEngine::request_cancel(&**e);
-                }
+                cancel_token.store(true, Ordering::Relaxed);
                 cancel_entity.update(cx, |_, cx| cx.notify());
             }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)),
             |report| {
@@ -256,6 +257,7 @@ impl Render for MergeView {
         let dz_entity = entity.clone();
         let out_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
+        let cancel_token = self.cancel.clone();
         let files = self.files.clone();
         let output = self.output.clone();
         let password_input = self.password_input.clone();
@@ -402,8 +404,10 @@ impl Render for MergeView {
                         let output = output.clone();
                         let pw_text = password_input.read(cx).content().trim().to_string();
                         let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
+                        cancel_token.store(false, Ordering::Relaxed);
+                        let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());
                         let work = cx.background_executor().spawn(async move {
-                            merge_pdfs(engine.as_ref(), files, output, pw.as_deref())
+                            merge_pdfs(&scoped, files, output, pw.as_deref())
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

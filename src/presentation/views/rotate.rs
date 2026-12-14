@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -32,6 +33,7 @@ pub struct RotateView {
     page_count: Option<u32>,
     thumbs: Vec<PathBuf>,
     show_thumbs: bool,
+    cancel: Arc<AtomicBool>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -57,6 +59,7 @@ impl RotateView {
             page_count: None,
             thumbs: Vec::new(),
             show_thumbs: true,
+            cancel: Arc::new(AtomicBool::new(false)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -73,15 +76,17 @@ impl RotateView {
                 crate::presentation::components::ui::on_picked(&mut self.output, &path, "rotated");
                 self.picked = Some(path.clone());
                 self.page_count = None;
+                self.cancel.store(false, Ordering::Relaxed);
                 self.thumbs = Vec::new();
                 self.status = Status::Idle;
                 if let Some(engine) = self.engine.lock().unwrap().clone() {
                     let entity = cx.entity();
                     let thumbs_path = path.clone();
+                    let scoped = crate::application::ScopedEngine::new(engine.clone(), self.cancel.clone());
                     cx.spawn(async move |_, cx| {
                         let count = cx
                             .background_executor()
-                            .spawn(async move { crate::application::get_page_count(engine.as_ref(), &path) })
+                            .spawn(async move { crate::application::get_page_count(&scoped, &path) })
                             .await;
                         let _ = cx.update(|cx| {
                             let entity2 = entity.clone();
@@ -164,7 +169,7 @@ impl RotateView {
 
     fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         let entity = cx.entity();
-        let engine_handle = self.engine.clone();
+        let cancel_token = self.cancel.clone();
         let cancel_entity = entity.clone();
         let toggle_entity = entity.clone();
         let show = self.show_details;
@@ -175,9 +180,7 @@ impl RotateView {
             &i18n::tr("Choose a PDF and output file, then click Rotate. The original is never modified.", "اختر PDF وملف إخراج ثم اضغط تدوير. الأصل لا يتغير أبدًا."),
             &i18n::tr("Rotating PDF…", "جارٍ تدوير PDF…"),
             Some(("rotate-cancel".to_string(), Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
-                if let Some(e) = engine_handle.lock().unwrap().as_ref() {
-                    crate::application::PdfEngine::request_cancel(&**e);
-                }
+                cancel_token.store(true, Ordering::Relaxed);
                 cancel_entity.update(cx, |_, cx| cx.notify());
             }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)),
             |report| {
@@ -208,6 +211,7 @@ impl Render for RotateView {
         let cw_entity = cx.entity();
         let ccw_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
+        let cancel_token = self.cancel.clone();
         let picked = self.picked.clone();
         let extra_files = self.extra_files.clone();
         let output = self.output.clone();
@@ -405,11 +409,13 @@ impl Render for RotateView {
                             }
                         };
                         crate::presentation::components::ui::save_last_options("rotate", serde_json::json!({"angle": degrees.abs(), "clockwise": degrees >= 0, "range": range_text}));
+                        cancel_token.store(false, Ordering::Relaxed);
+                        let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());
                         let all_files: Vec<PathBuf> = picked.iter().cloned().chain(extra_files.iter().cloned()).collect();
                         if all_files.len() > 1 {
                             let work = cx.background_executor().spawn(async move {
                                 crate::presentation::components::ui::run_batch("Rotate PDF", &all_files, "rotated", |input, output| {
-                                    rotate_pdf(engine.as_ref(), input, pages.clone(), degrees, output, pw.as_deref()).map(|_| ())
+                                    rotate_pdf(&scoped, input, pages.clone(), degrees, output, pw.as_deref()).map(|_| ())
                                 })
                             });
                             let entity2 = entity.clone();
@@ -437,7 +443,7 @@ impl Render for RotateView {
                             return;
                         }
                         let work = cx.background_executor().spawn(async move {
-                            rotate_pdf(engine.as_ref(), &input, pages, degrees, &output, pw.as_deref())
+                            rotate_pdf(&scoped, &input, pages, degrees, &output, pw.as_deref())
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

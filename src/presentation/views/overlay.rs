@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -29,6 +30,7 @@ pub struct OverlayView {
     from_input: Entity<TextInput>,
     password_input: Entity<TextInput>,
     to_input: Entity<TextInput>,
+    cancel: Arc<AtomicBool>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -50,6 +52,7 @@ impl OverlayView {
             from_input: cx.new(|cx| TextInput::new_localized_with(cx, "All pages (e.g. 1-3)", "كل الصفحات (مثال 1-3)", false, &from_init)),
             password_input: cx.new(|cx| TextInput::new_localized(cx, "Password for the main PDF (only if encrypted)", "كلمة المرور للملف الرئيسي (فقط لو مشفر)", true)),
             to_input: cx.new(|cx| TextInput::new_localized_with(cx, "Matching pages (e.g. 1-5)", "صفحات مطابقة (مثال 1-5)", false, &to_init)),
+            cancel: Arc::new(AtomicBool::new(false)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -75,7 +78,7 @@ impl OverlayView {
 
     fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         let entity = cx.entity();
-        let engine_handle = self.engine.clone();
+        let cancel_token = self.cancel.clone();
         let cancel_entity = entity.clone();
         let toggle_entity = entity.clone();
         let show = self.show_details;
@@ -86,9 +89,7 @@ impl OverlayView {
             &i18n::tr("Place watermark/stamp pages over (or under) your document pages.", "ضع صفحات العلامة المائية أو الختم فوق (أو تحت) صفحات مستندك."),
             &i18n::tr("Applying overlay…", "جارٍ تطبيق الختم…"),
             Some(("overlay-cancel".to_string(), Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
-                if let Some(e) = engine_handle.lock().unwrap().as_ref() {
-                    crate::application::PdfEngine::request_cancel(&**e);
-                }
+                cancel_token.store(true, Ordering::Relaxed);
                 cancel_entity.update(cx, |_, cx| cx.notify());
             }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)),
             |report| {
@@ -120,6 +121,7 @@ impl Render for OverlayView {
         let over_btn_entity = cx.entity();
         let under_btn_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
+        let cancel_token = self.cancel.clone();
         let picked = self.picked.clone();
         let extra_files = self.extra_files.clone();
         let overlay_picked = self.overlay_picked.clone();
@@ -316,11 +318,13 @@ impl Render for OverlayView {
                             }
                         };
                         crate::presentation::components::ui::save_last_options("overlay", serde_json::json!({"under": under, "from": from_text, "to": to_text}));
+                        cancel_token.store(false, Ordering::Relaxed);
+                        let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());
                         let all_files: Vec<PathBuf> = picked.iter().cloned().chain(extra_files.iter().cloned()).collect();
                         if all_files.len() > 1 {
                             let work = cx.background_executor().spawn(async move {
                                 crate::presentation::components::ui::run_batch("Overlay / Underlay", &all_files, "stamped", |input, output| {
-                                    overlay_pdf(engine.as_ref(), input, &overlay, under, from.clone(), to.clone(), None, output, pw.as_deref()).map(|_| ())
+                                    overlay_pdf(&scoped, input, &overlay, under, from.clone(), to.clone(), None, output, pw.as_deref()).map(|_| ())
                                 })
                             });
                             let entity2 = entity.clone();
@@ -348,7 +352,7 @@ impl Render for OverlayView {
                             return;
                         }
                         let work = cx.background_executor().spawn(async move {
-                            overlay_pdf(engine.as_ref(), &input, &overlay, under, from, to, None, &output, pw.as_deref())
+                            overlay_pdf(&scoped, &input, &overlay, under, from, to, None, &output, pw.as_deref())
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

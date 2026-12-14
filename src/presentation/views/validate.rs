@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -29,6 +30,7 @@ pub struct ValidateView {
     engine: EngineHandle,
     picked: Option<PathBuf>,
     password_input: gpui_kit::Entity<TextInput>,
+    cancel: Arc<AtomicBool>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -49,6 +51,7 @@ impl ValidateView {
                     true,
                 )
             }),
+            cancel: Arc::new(AtomicBool::new(false)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -74,9 +77,7 @@ impl ValidateView {
                     "validate-cancel",
                     move |_, _, cx| {
                         entity.update(cx, |v, cx| {
-                            if let Some(e) = v.engine.lock().unwrap().as_ref() {
-                                crate::application::PdfEngine::request_cancel(&**e);
-                            }
+                            v.cancel.store(true, Ordering::Relaxed);
                             cx.notify();
                         });
                     },
@@ -200,6 +201,7 @@ impl Render for ValidateView {
         let engine = self.engine.lock().unwrap().clone();
         let picked = self.picked.clone();
         let password_input = self.password_input.clone();
+        let cancel_token = self.cancel.clone();
         let running = matches!(self.status, Status::Running);
 
         div()
@@ -290,8 +292,10 @@ impl Render for ValidateView {
                         };
                         let pw_text = password_input.read(cx).content().trim().to_string();
                         let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
+                        cancel_token.store(false, Ordering::Relaxed);
+                        let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());
                         let work = cx.background_executor().spawn(async move {
-                            validate(engine.as_ref(), &path, pw.as_deref())
+                            validate(&scoped, &path, pw.as_deref())
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -29,6 +30,7 @@ pub struct ExtractView {
     page_count: Option<u32>,
     thumbs: Vec<PathBuf>,
     show_thumbs: bool,
+    cancel: Arc<AtomicBool>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -49,6 +51,7 @@ impl ExtractView {
             page_count: None,
             thumbs: Vec::new(),
             show_thumbs: true,
+            cancel: Arc::new(AtomicBool::new(false)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -65,15 +68,17 @@ impl ExtractView {
                 crate::presentation::components::ui::on_picked(&mut self.output, &path, "extracted");
                 self.picked = Some(path.clone());
                 self.page_count = None;
+                self.cancel.store(false, Ordering::Relaxed);
                 self.thumbs = Vec::new();
                 self.status = Status::Idle;
                 if let Some(engine) = self.engine.lock().unwrap().clone() {
                     let entity = cx.entity();
                     let thumbs_path = path.clone();
+                    let scoped = crate::application::ScopedEngine::new(engine.clone(), self.cancel.clone());
                     cx.spawn(async move |_, cx| {
                         let count = cx
                             .background_executor()
-                            .spawn(async move { crate::application::get_page_count(engine.as_ref(), &path) })
+                            .spawn(async move { crate::application::get_page_count(&scoped, &path) })
                             .await;
                         let _ = cx.update(|cx| {
                             let entity2 = entity.clone();
@@ -142,7 +147,7 @@ impl ExtractView {
 
     fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         let entity = cx.entity();
-        let engine_handle = self.engine.clone();
+        let cancel_token = self.cancel.clone();
         let cancel_entity = entity.clone();
         let toggle_entity = entity.clone();
         let show = self.show_details;
@@ -153,9 +158,7 @@ impl ExtractView {
             &i18n::tr("List the pages to copy into a new PDF, in order. Duplicates are allowed.", "اذكر الصفحات لنسخها في PDF جديد بالترتيب. التكرار مسموح."),
             &i18n::tr("Extracting pages…", "جارٍ استخراج الصفحات…"),
             Some(("extract-cancel".to_string(), Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
-                if let Some(e) = engine_handle.lock().unwrap().as_ref() {
-                    crate::application::PdfEngine::request_cancel(&**e);
-                }
+                cancel_token.store(true, Ordering::Relaxed);
                 cancel_entity.update(cx, |_, cx| cx.notify());
             }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)),
             |report| {
@@ -184,6 +187,7 @@ impl Render for ExtractView {
         let clear_entity = cx.entity();
         let out_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
+        let cancel_token = self.cancel.clone();
         let picked = self.picked.clone();
         let extra_files = self.extra_files.clone();
         let output = self.output.clone();
@@ -335,11 +339,13 @@ impl Render for ExtractView {
                             }
                         };
                         crate::presentation::components::ui::save_last_options("extract", serde_json::json!({"range": range_text}));
+                        cancel_token.store(false, Ordering::Relaxed);
+                        let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());
                         let all_files: Vec<PathBuf> = picked.iter().cloned().chain(extra_files.iter().cloned()).collect();
                         if all_files.len() > 1 {
                             let work = cx.background_executor().spawn(async move {
                                 crate::presentation::components::ui::run_batch("Extract Pages", &all_files, "extracted", |input, output| {
-                                    extract_pages(engine.as_ref(), input, pages.clone(), output, pw.as_deref()).map(|_| ())
+                                    extract_pages(&scoped, input, pages.clone(), output, pw.as_deref()).map(|_| ())
                                 })
                             });
                             let entity2 = entity.clone();
@@ -367,7 +373,7 @@ impl Render for ExtractView {
                             return;
                         }
                         let work = cx.background_executor().spawn(async move {
-                            extract_pages(engine.as_ref(), &input, pages, &output, pw.as_deref())
+                            extract_pages(&scoped, &input, pages, &output, pw.as_deref())
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -78,6 +79,7 @@ pub struct InspectView {
     password_input: Entity<TextInput>,
     object_input: Entity<TextInput>,
     mode: Mode,
+    cancel: Arc<AtomicBool>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -94,6 +96,7 @@ impl InspectView {
             password_input: cx.new(|cx| TextInput::new_localized(cx, "Only for encrypted PDFs", "للمشفّرات فقط", true)),
             object_input: cx.new(|cx| TextInput::new_localized(cx, "Object id, e.g. 3,0 or trailer", "معرّف الكائن، مثال 3,0 أو trailer", false)),
             mode: Mode::Pages,
+            cancel: Arc::new(AtomicBool::new(false)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -134,9 +137,7 @@ impl InspectView {
                     "inspect-cancel",
                     move |_, _, cx| {
                         entity.update(cx, |v, cx| {
-                            if let Some(e) = v.engine.lock().unwrap().as_ref() {
-                                crate::application::PdfEngine::request_cancel(&**e);
-                            }
+                            v.cancel.store(true, Ordering::Relaxed);
                             cx.notify();
                         });
                     },
@@ -225,6 +226,7 @@ impl Render for InspectView {
         let clear_entity = cx.entity();
         let out_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
+        let cancel_token = self.cancel.clone();
         let picked = self.picked.clone();
         let output = self.output.clone();
         let password_input = self.password_input.clone();
@@ -367,6 +369,8 @@ impl Render for InspectView {
                         return;
                     };
                     let pw = if password.is_empty() { None } else { Some(password) };
+                    cancel_token.store(false, Ordering::Relaxed);
+                    let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());
                     let (reveal_out, work) = if mode == Mode::Qdf {
                         let Some(output) = output.clone() else {
                             fail(i18n::tr("Choose a QDF output file first.", "اختر ملف إخراج QDF أولًا."));
@@ -376,7 +380,7 @@ impl Render for InspectView {
                         (
                             Some(out_copy),
                             cx.background_executor().spawn(async move {
-                                qdf_export(engine.as_ref(), &input, pw.as_deref(), &output)
+                                qdf_export(&scoped, &input, pw.as_deref(), &output)
                                     .map(|r| format!("Saved to {}\n\n{}", r.output.display(), r.preview))
                             }),
                         )
@@ -405,7 +409,7 @@ impl Render for InspectView {
                         (
                             None,
                             cx.background_executor().spawn(async move {
-                                run_inspect(engine.as_ref(), &input, kind, pw.as_deref())
+                                run_inspect(&scoped, &input, kind, pw.as_deref())
                             }),
                         )
                     };

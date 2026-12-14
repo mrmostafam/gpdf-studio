@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -33,6 +34,7 @@ pub struct SplitView {
     per_file_input: Entity<TextInput>,
     template_input: Entity<TextInput>,
     password_input: Entity<TextInput>,
+    cancel: Arc<AtomicBool>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -58,6 +60,7 @@ impl SplitView {
             per_file_input: cx.new(|cx| TextInput::new_with(cx, "1", false, &per_init)),
             template_input: cx.new(|cx| TextInput::new_with(cx, "page-%d.pdf", false, &tmpl_init)),
             password_input: cx.new(|cx| TextInput::new_localized(cx, "Password (only if the PDF is encrypted)", "كلمة المرور (فقط لو الملف مشفر)", true)),
+            cancel: Arc::new(AtomicBool::new(false)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -87,7 +90,7 @@ impl SplitView {
     fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         let reveal_dir = self.output_dir.clone();
         let entity = cx.entity();
-        let engine_handle = self.engine.clone();
+        let cancel_token = self.cancel.clone();
         let cancel_entity = entity.clone();
         let toggle_entity = entity.clone();
         let show = self.show_details;
@@ -98,9 +101,7 @@ impl SplitView {
             &i18n::tr("Choose a PDF and an output folder, then click Split.", "اختر ملف PDF ومجلد إخراج ثم اضغط تقسيم."),
             &i18n::tr("Splitting PDF…", "جارٍ تقسيم PDF…"),
             Some(("split-cancel".to_string(), Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
-                if let Some(e) = engine_handle.lock().unwrap().as_ref() {
-                    crate::application::PdfEngine::request_cancel(&**e);
-                }
+                cancel_token.store(true, Ordering::Relaxed);
                 cancel_entity.update(cx, |_, cx| cx.notify());
             }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)),
             |report| {
@@ -143,6 +144,7 @@ impl Render for SplitView {
         let per_file_input = self.per_file_input.clone();
         let template_input = self.template_input.clone();
         let password_input = self.password_input.clone();
+        let cancel_token = self.cancel.clone();
         let mode = self.mode;
         let running = matches!(self.status, Status::Running);
         let is_ar = i18n::is_ar();
@@ -305,12 +307,14 @@ impl Render for SplitView {
                             return;
                         }
                         crate::presentation::components::ui::save_last_options("split", serde_json::json!({"mode": if mode == Mode::Grouped { "grouped" } else { "each" }, "per_file": per_file_text, "template": template_text}));
+                        cancel_token.store(false, Ordering::Relaxed);
+                        let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());
                         let all_files: Vec<PathBuf> = picked.iter().cloned().chain(extra_files.iter().cloned()).collect();
                         if all_files.len() > 1 {
                             let work = cx.background_executor().spawn(async move {
                                 let mut outcome = crate::presentation::components::ui::BatchOutcome::default();
                                 for input in &all_files {
-                                    match split_pdf(engine.as_ref(), input, &dir, per_file, &template_text, pw.as_deref()) {
+                                    match split_pdf(&scoped, input, &dir, per_file, &template_text, pw.as_deref()) {
                                         Ok(_) => {
                                             outcome.done += 1;
                                             crate::presentation::components::ui::record_history("Split PDF", Some(input), Some(&dir), true);
@@ -355,7 +359,7 @@ impl Render for SplitView {
                             return;
                         }
                         let work = cx.background_executor().spawn(async move {
-                            split_pdf(engine.as_ref(), &input, &dir, per_file, &template_text, pw.as_deref())
+                            split_pdf(&scoped, &input, &dir, per_file, &template_text, pw.as_deref())
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

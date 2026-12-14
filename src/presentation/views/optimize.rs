@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -34,6 +35,7 @@ pub struct OptimizeView {
     password_input: Entity<TextInput>,
     images: bool,
     jpeg_input: Entity<TextInput>,
+    cancel: Arc<AtomicBool>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -62,6 +64,7 @@ impl OptimizeView {
             password_input: cx.new(|cx| TextInput::new_localized(cx, "Password (only if the PDF is encrypted)", "كلمة المرور (فقط لو الملف مشفر)", true)),
             images: get("images").and_then(|v| v.as_bool()).unwrap_or(false),
             jpeg_input: cx.new(|cx| TextInput::new_localized_with(cx, "0-100, blank = default", "0-100، فارغ = افتراضي", false, &jpeg_init)),
+            cancel: Arc::new(AtomicBool::new(false)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -123,7 +126,7 @@ impl OptimizeView {
 
     fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         let entity = cx.entity();
-        let engine_handle = self.engine.clone();
+        let cancel_token = self.cancel.clone();
         let cancel_entity = entity.clone();
         let toggle_entity = entity.clone();
         let show = self.show_details;
@@ -134,9 +137,7 @@ impl OptimizeView {
             &i18n::tr("Structural optimization: linearization, object streams, flate recompression, and size-guarded JPEG optimization.", "تحسين هيكلي: تهيئة للويب، تدفقات الكائنات، إعادة ضغط التدفقات، وتحسين صور JPEG بأمان الحجم."),
             &i18n::tr("Optimizing PDF…", "جارٍ تحسين PDF…"),
             Some(("optimize-cancel".to_string(), Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
-                if let Some(e) = engine_handle.lock().unwrap().as_ref() {
-                    crate::application::PdfEngine::request_cancel(&**e);
-                }
+                cancel_token.store(true, Ordering::Relaxed);
                 cancel_entity.update(cx, |_, cx| cx.notify());
             }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)),
             |report| {
@@ -174,6 +175,7 @@ impl Render for OptimizeView {
         let rec_entity = cx.entity();
         let img_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
+        let cancel_token = self.cancel.clone();
         let picked = self.picked.clone();
         let extra_files = self.extra_files.clone();
         let output = self.output.clone();
@@ -398,11 +400,13 @@ impl Render for OptimizeView {
                             }
                         };
                         crate::presentation::components::ui::save_last_options("optimize", serde_json::json!({"linearize": linearize, "object_streams": match object_streams { ObjectStreams::Generate => "Generate", ObjectStreams::Preserve => "Preserve", ObjectStreams::Disable => "Disable" }, "recompress": recompress, "images": images, "level": level_text, "jpeg": jpeg_text}));
+                        cancel_token.store(false, Ordering::Relaxed);
+                        let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());
                         let all_files: Vec<PathBuf> = picked.iter().cloned().chain(extra_files.iter().cloned()).collect();
                         if all_files.len() > 1 {
                             let work = cx.background_executor().spawn(async move {
                                 crate::presentation::components::ui::run_batch("Optimize PDF", &all_files, "optimized", |input, output| {
-                                    optimize_pdf(engine.as_ref(), input, output, linearize, object_streams, recompress, level, images, jpeg, pw.as_deref()).map(|_| ())
+                                    optimize_pdf(&scoped, input, output, linearize, object_streams, recompress, level, images, jpeg, pw.as_deref()).map(|_| ())
                                 })
                             });
                             let entity2 = entity.clone();
@@ -430,7 +434,7 @@ impl Render for OptimizeView {
                             return;
                         }
                         let work = cx.background_executor().spawn(async move {
-                            optimize_pdf(engine.as_ref(), &input, &output, linearize, object_streams, recompress, level, images, jpeg, pw.as_deref())
+                            optimize_pdf(&scoped, &input, &output, linearize, object_streams, recompress, level, images, jpeg, pw.as_deref())
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -42,6 +43,7 @@ pub struct EncryptView {
     copy_mode: bool,
     copy_source: Option<PathBuf>,
     copy_pw_input: Entity<TextInput>,
+    cancel: Arc<AtomicBool>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -93,6 +95,7 @@ impl EncryptView {
             copy_mode: false,
             copy_source: None,
             copy_pw_input: cx.new(|cx| TextInput::new_localized(cx, "Source file password (if any)", "كلمة مرور الملف المصدر (إن وُجدت)", true)),
+            cancel: Arc::new(AtomicBool::new(false)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -174,7 +177,7 @@ impl EncryptView {
 
     fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         let entity = cx.entity();
-        let engine_handle = self.engine.clone();
+        let cancel_token = self.cancel.clone();
         let cancel_entity = entity.clone();
         let toggle_entity = entity.clone();
         let show = self.show_details;
@@ -185,9 +188,7 @@ impl EncryptView {
             &i18n::tr("Sets AES-256 encryption on a copy — the original is never modified.", "يُنشئ نسخة مشفرة بتقنية AES-256 — الأصل لا يتغير أبدًا."),
             &i18n::tr("Encrypting PDF…", "جارٍ تشفير PDF…"),
             Some(("encrypt-cancel".to_string(), Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
-                if let Some(e) = engine_handle.lock().unwrap().as_ref() {
-                    crate::application::PdfEngine::request_cancel(&**e);
-                }
+                cancel_token.store(true, Ordering::Relaxed);
                 cancel_entity.update(cx, |_, cx| cx.notify());
             }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)),
             |report| {
@@ -218,6 +219,7 @@ impl Render for EncryptView {
         let copy_toggle_entity = cx.entity();
         let src_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
+        let cancel_token = self.cancel.clone();
         let picked = self.picked.clone();
         let extra_files = self.extra_files.clone();
         let output = self.output.clone();
@@ -454,13 +456,15 @@ impl Render for EncryptView {
                         return;
                     }
                     crate::presentation::components::ui::save_last_options("encrypt", serde_json::json!({"print": match permissions.print { PrintLevel::None => "None", PrintLevel::Low => "Low", PrintLevel::Full => "Full" }, "modify": match permissions.modify { ModifyLevel::None => "None", ModifyLevel::Assembly => "Assembly", ModifyLevel::Form => "Form", ModifyLevel::Annotate => "Annotate", ModifyLevel::All => "All" }, "extract": permissions.extract, "annotate": permissions.annotate, "form": permissions.form, "accessibility": permissions.accessibility, "assemble": permissions.assemble, "modify_other": permissions.modify_other, "cleartext_metadata": permissions.cleartext_metadata}));
+                    cancel_token.store(false, Ordering::Relaxed);
+                    let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());
                     let all_files: Vec<PathBuf> = picked.iter().cloned().chain(extra_files.iter().cloned()).collect();
                     if !copy_mode && all_files.len() > 1 {
                         let permissions = permissions.clone();
                         let work = cx.background_executor().spawn(async move {
                             let permissions = std::sync::Arc::new(permissions);
                             crate::presentation::components::ui::run_batch("Encrypt PDF", &all_files, "encrypted", |input, output| {
-                                encrypt_pdf(engine.as_ref(), input, output, &user_pw, &confirm, &owner_pw, (*permissions).clone()).map(|_| ())
+                                encrypt_pdf(&scoped, input, output, &user_pw, &confirm, &owner_pw, (*permissions).clone()).map(|_| ())
                             })
                         });
                         let entity2 = entity.clone();
@@ -492,7 +496,7 @@ impl Render for EncryptView {
                     let work = cx.background_executor().spawn(async move {
                         if copy_mode {
                             copy_encryption(
-                                engine.as_ref(),
+                                &scoped,
                                 &input,
                                 copy_source.as_ref().unwrap(),
                                 if copy_pw.is_empty() { None } else { Some(copy_pw) },
@@ -500,7 +504,7 @@ impl Render for EncryptView {
                             )
                             .map(|r| EncryptReport { output: r.output, warnings: vec![] })
                         } else {
-                            encrypt_pdf(engine.as_ref(), &input, &output, &user_pw, &confirm, &owner_pw, permissions)
+                            encrypt_pdf(&scoped, &input, &output, &user_pw, &confirm, &owner_pw, permissions)
                         }
                     });
                     let entity2 = entity.clone();

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -26,6 +27,7 @@ pub struct DecryptView {
     output: Option<PathBuf>,
     password_input: Entity<TextInput>,
     remove_restrictions: bool,
+    cancel: Arc<AtomicBool>,
     status: Status,
     show_details: bool,
     task: Option<Task<()>>,
@@ -42,6 +44,7 @@ impl DecryptView {
             remove_restrictions: crate::presentation::components::ui::last_options("decrypt")
                 .and_then(|v| v.get("remove_restrictions")?.as_bool())
                 .unwrap_or(false),
+            cancel: Arc::new(AtomicBool::new(false)),
             status: Status::Idle,
             show_details: false,
             task: None,
@@ -77,7 +80,7 @@ impl DecryptView {
 
     fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         let entity = cx.entity();
-        let engine_handle = self.engine.clone();
+        let cancel_token = self.cancel.clone();
         let cancel_entity = entity.clone();
         let toggle_entity = entity.clone();
         let show = self.show_details;
@@ -88,9 +91,7 @@ impl DecryptView {
             &i18n::tr("Creates an unprotected copy. The original file is never changed. Only decrypt files you are authorized to open.", "يُنشئ نسخة غير محمية. الأصل لا يتغير أبدًا. فكّ تشفير الملفات المصرح لك بفتحها فقط."),
             &i18n::tr("Decrypting PDF…", "جارٍ فك التشفير…"),
             Some(("decrypt-cancel".to_string(), Box::new(move |_: &gpui_kit::MouseUpEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
-                if let Some(e) = engine_handle.lock().unwrap().as_ref() {
-                    crate::application::PdfEngine::request_cancel(&**e);
-                }
+                cancel_token.store(true, Ordering::Relaxed);
                 cancel_entity.update(cx, |_, cx| cx.notify());
             }) as Box<dyn Fn(&gpui_kit::MouseUpEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static>)),
             |report| {
@@ -118,6 +119,7 @@ impl Render for DecryptView {
         let clear_entity = cx.entity();
         let out_entity = cx.entity();
         let engine = self.engine.lock().unwrap().clone();
+        let cancel_token = self.cancel.clone();
         let picked = self.picked.clone();
         let extra_files = self.extra_files.clone();
         let output = self.output.clone();
@@ -247,11 +249,13 @@ impl Render for DecryptView {
                             return;
                         }
                         crate::presentation::components::ui::save_last_options("decrypt", serde_json::json!({"remove_restrictions": remove_restrictions}));
+                        cancel_token.store(false, Ordering::Relaxed);
+                        let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());
                         let all_files: Vec<PathBuf> = picked.iter().cloned().chain(extra_files.iter().cloned()).collect();
                         if all_files.len() > 1 {
                             let work = cx.background_executor().spawn(async move {
                                 crate::presentation::components::ui::run_batch("Decrypt PDF", &all_files, "decrypted", |input, output| {
-                                    decrypt_pdf(engine.as_ref(), input, &password, remove_restrictions, output).map(|_| ())
+                                    decrypt_pdf(&scoped, input, &password, remove_restrictions, output).map(|_| ())
                                 })
                             });
                             let entity2 = entity.clone();
@@ -279,7 +283,7 @@ impl Render for DecryptView {
                             return;
                         }
                         let work = cx.background_executor().spawn(async move {
-                            decrypt_pdf(engine.as_ref(), &input, &password, remove_restrictions, &output)
+                            decrypt_pdf(&scoped, &input, &password, remove_restrictions, &output)
                         });
                         let entity2 = entity.clone();
                         entity.update(cx, |v, cx| {

@@ -20,11 +20,9 @@ pub struct QpdfEngine {
     exe: PathBuf,
     version: (u32, u32, u32),
     runner: Arc<dyn ProcessRunner>,
-    cancel: Arc<AtomicBool>,
-    /// One operation at a time: every view shares this engine (and its
-    /// single cancel token), so overlapping runs would cancel or poison
-    /// each other. The second caller is rejected until the first finishes.
-    running: Arc<AtomicBool>,
+    // No engine-owned cancel/running state: each run brings its own token
+    // (see PdfEngine::run_with), so overlapping operations on this shared
+    // engine cancel independently.
 }
 
 impl QpdfEngine {
@@ -33,13 +31,7 @@ impl QpdfEngine {
         let exe = locate(configured)?;
         let version = detect_version(&exe, runner.as_ref())?;
         check_supported(version)?;
-        Ok(Self {
-            exe,
-            version,
-            runner,
-            cancel: Arc::new(AtomicBool::new(false)),
-            running: Arc::new(AtomicBool::new(false)),
-        })
+        Ok(Self { exe, version, runner })
     }
 
     fn write_temp(&self, content: &str) -> AppResult<PathBuf> {
@@ -128,46 +120,29 @@ impl PdfEngine for QpdfEngine {
         &self.exe
     }
 
-    fn cancel_token(&self) -> Arc<AtomicBool> {
-        self.cancel.clone()
-    }
-
-    fn request_cancel(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
-    }
-
-    fn reset_cancel(&self) {
-        self.cancel.store(false, Ordering::Relaxed);
-    }
-
     fn run(&self, op: &Operation) -> AppResult<ProcessOutput> {
-        if self.running.swap(true, Ordering::SeqCst) {
-            return Err(AppError::Other(
-                "another operation is already running; cancel it or wait for it to finish".into(),
-            ));
+        // Uncancellable convenience path (internal probes); interactive
+        // runs go through run_with with the view's own token.
+        self.run_with(op, &AtomicBool::new(false))
+    }
+
+    fn run_with(&self, op: &Operation, cancel_token: &AtomicBool) -> AppResult<ProcessOutput> {
+        // A token still set from before this run (preset/cancel pressed
+        // while idle) aborts immediately and clears itself, so it can
+        // never poison more than this one call.
+        if cancel_token.swap(false, Ordering::Relaxed) {
+            return Err(AppError::Cancelled);
         }
-        let result = self.run_guarded(op);
-        self.running.store(false, Ordering::SeqCst);
+        let result = self.run_inner(op, cancel_token);
+        if matches!(result, Err(AppError::Cancelled)) {
+            cancel_token.store(false, Ordering::Relaxed);
+        }
         result
     }
 }
 
 impl QpdfEngine {
-    fn run_guarded(&self, op: &Operation) -> AppResult<ProcessOutput> {
-        // A token still set from before this run (preset/cancel pressed
-        // while idle) aborts immediately and clears itself, so it can
-        // never poison more than this one call.
-        if self.cancel.swap(false, Ordering::Relaxed) {
-            return Err(AppError::Cancelled);
-        }
-        let result = self.run_inner(op);
-        if matches!(result, Err(AppError::Cancelled)) {
-            self.cancel.store(false, Ordering::Relaxed);
-        }
-        result
-    }
-
-    fn run_inner(&self, op: &Operation) -> AppResult<ProcessOutput> {
+    fn run_inner(&self, op: &Operation, cancel_token: &AtomicBool) -> AppResult<ProcessOutput> {
         Self::validate_paths(op)?;
 
         // Info update is two-step: export v2 JSON, merge the edited fields
@@ -183,7 +158,7 @@ impl QpdfEngine {
             let result = (|| {
                 let export = Operation::Info { input: input.clone(), password: password.clone() };
                 let export_args = build(&export, &ctx)?;
-                let exported = self.runner.run_cancellable(&self.exe, &export_args, &self.cancel)?;
+                let exported = self.runner.run_cancellable(&self.exe, &export_args, cancel_token)?;
                 let exported = map_result(&export, exported)?;
                 let upd = crate::infrastructure::qpdf::parse::build_info_update_json(&exported.stdout, fields)?;
                 let tmp = self.write_temp(&upd)?;
@@ -193,7 +168,7 @@ impl QpdfEngine {
                     &tmp,
                     pw_path.as_deref(),
                 );
-                let out = self.runner.run_cancellable(&self.exe, &args, &self.cancel)?;
+                let out = self.runner.run_cancellable(&self.exe, &args, cancel_token)?;
                 let mapped = map_result(op, out);
                 Self::cleanup(&tmp);
                 mapped
@@ -231,7 +206,7 @@ impl QpdfEngine {
             let ctx = BuildCtx { password_file: Some(pw_path.clone()) };
             let result = (|| {
                 let args = build(op, &ctx)?;
-                let out = self.runner.run_cancellable(&self.exe, &args, &self.cancel)?;
+                let out = self.runner.run_cancellable(&self.exe, &args, cancel_token)?;
                 map_result(op, out)
             })();
             Self::cleanup(&pw_path);
@@ -252,7 +227,7 @@ impl QpdfEngine {
             let arg_path = self.write_temp(&content)?;
             let result = (|| {
                 let argv: Vec<OsString> = vec![OsString::from(format!("@{}", arg_path.display()))];
-                let out = self.runner.run_cancellable(&self.exe, &argv, &self.cancel)?;
+                let out = self.runner.run_cancellable(&self.exe, &argv, cancel_token)?;
                 let mut out = map_result(op, out)?;
                 out.stderr = redact(&out.stderr, &secrets);
                 Ok(out)
@@ -261,7 +236,7 @@ impl QpdfEngine {
             return result;
         }
 
-        let out = self.runner.run_cancellable(&self.exe, &args, &self.cancel)?;
+        let out = self.runner.run_cancellable(&self.exe, &args, cancel_token)?;
         map_result(op, out)
     }
 }
@@ -273,17 +248,41 @@ mod tests {
     use crate::infrastructure::qpdf::runner::FakeRunner;
     use std::path::PathBuf;
 
-    /// Runner that blocks briefly so tests can overlap two engine runs.
-    struct BlockingRunner {
-        started: Arc<AtomicBool>,
+    /// Runner that blocks until released (or its token flips), so tests can
+    /// overlap two engine runs and cancel them independently.
+    struct GatedRunner {
+        started: Arc<std::sync::atomic::AtomicUsize>,
+        release: Arc<AtomicBool>,
     }
 
-    impl ProcessRunner for BlockingRunner {
-        fn run(&self, _exe: &Path, _args: &[OsString]) -> AppResult<ProcessOutput> {
-            self.started.store(true, Ordering::SeqCst);
-            std::thread::sleep(std::time::Duration::from_millis(400));
+    impl ProcessRunner for GatedRunner {
+        fn run(&self, exe: &Path, args: &[OsString]) -> AppResult<ProcessOutput> {
+            self.run_cancellable(exe, args, &AtomicBool::new(false))
+        }
+
+        fn run_cancellable(&self, _exe: &Path, _args: &[OsString], cancel: &AtomicBool) -> AppResult<ProcessOutput> {
+            self.started.fetch_add(1, Ordering::SeqCst);
+            loop {
+                if cancel.load(Ordering::SeqCst) {
+                    return Err(AppError::Cancelled);
+                }
+                if self.release.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             Ok(ProcessOutput { exit_code: 0, stdout: String::new(), stdout_bytes: Vec::new(), stderr: String::new() })
         }
+    }
+
+    fn wait_for_started(started: &std::sync::atomic::AtomicUsize, at_least: usize) {
+        for _ in 0..400 {
+            if started.load(Ordering::SeqCst) >= at_least {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("runner never reached {at_least} starts (got {})", started.load(Ordering::SeqCst));
     }
 
     #[test]
@@ -299,8 +298,6 @@ mod tests {
             exe: PathBuf::from("qpdf"),
             version: (12, 4, 1),
             runner: fake.clone() as Arc<dyn ProcessRunner>,
-            cancel: Arc::new(AtomicBool::new(false)),
-            running: Arc::new(AtomicBool::new(false)),
         };
         let op = Operation::Encrypt {
             input: input.clone(),
@@ -347,8 +344,6 @@ mod tests {
             exe: PathBuf::from("qpdf"),
             version: (12, 4, 1),
             runner: fake.clone() as Arc<dyn ProcessRunner>,
-            cancel: Arc::new(AtomicBool::new(false)),
-            running: Arc::new(AtomicBool::new(false)),
         };
         let op = Operation::Encrypt {
             input: input.clone(),
@@ -369,54 +364,53 @@ mod tests {
     }
 
     #[test]
-    fn second_concurrent_run_is_rejected_while_first_is_running() {
-        // All views share one engine (and one cancel token), so overlapping
-        // runs must be refused instead of cancelling/interfering with
-        // each other.
+    fn concurrent_runs_with_separate_tokens_cancel_independently() {
+        // Each view owns its cancel token (via run_with), so two overlapping
+        // runs on the shared engine must not cancel each other.
         let dir = std::env::temp_dir();
         let input = dir.join(format!("gpdf-test-busy-{}.pdf", std::process::id()));
         std::fs::write(&input, b"%PDF-fake").unwrap();
 
-        let started = Arc::new(AtomicBool::new(false));
+        let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let release = Arc::new(AtomicBool::new(false));
         let engine: Arc<dyn PdfEngine> = Arc::new(QpdfEngine {
             exe: PathBuf::from("qpdf"),
             version: (12, 4, 1),
-            runner: Arc::new(BlockingRunner { started: started.clone() }),
-            cancel: Arc::new(AtomicBool::new(false)),
-            running: Arc::new(AtomicBool::new(false)),
+            runner: Arc::new(GatedRunner { started: started.clone(), release: release.clone() }),
         });
         let op = Operation::Info { input: input.clone(), password: None };
+        let token1 = Arc::new(AtomicBool::new(false));
+        let token2 = Arc::new(AtomicBool::new(false));
 
         let first = {
             let engine = engine.clone();
             let op = op.clone();
-            std::thread::spawn(move || engine.run(&op))
+            let token = token1.clone();
+            std::thread::spawn(move || engine.run_with(&op, &token))
         };
-        // Wait until the first run is inside the (blocking) runner.
-        for _ in 0..200 {
-            if started.load(Ordering::SeqCst) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(started.load(Ordering::SeqCst), "first run never started");
+        wait_for_started(&started, 1);
+        let second = {
+            let engine = engine.clone();
+            let op = op.clone();
+            let token = token2.clone();
+            std::thread::spawn(move || engine.run_with(&op, &token))
+        };
+        wait_for_started(&started, 2);
 
-        let second = engine.run(&op);
-        match second {
-            Err(AppError::Other(msg)) => {
-                assert!(msg.contains("already running"), "unexpected error: {msg}");
-            }
-            other => panic!("second concurrent run must be rejected, got {other:?}"),
-        }
-        assert!(first.join().unwrap().is_ok(), "first run must still succeed");
-        // Guard released: a later run proceeds.
-        assert!(engine.run(&op).is_ok());
+        // Cancelling run 1 must abort only run 1.
+        token1.store(true, Ordering::SeqCst);
+        assert!(
+            matches!(first.join().unwrap(), Err(AppError::Cancelled)),
+            "run 1 must be cancelled by its own token"
+        );
+        release.store(true, Ordering::SeqCst);
+        assert!(second.join().unwrap().is_ok(), "run 2 must complete unaffected");
 
         let _ = std::fs::remove_file(&input);
     }
 
     #[test]
-    fn cancelled_token_aborts_run_and_clears_for_next() {
+    fn preset_token_aborts_run_with_and_clears_for_next() {
         use crate::application::PdfEngine as _;
         let dir = std::env::temp_dir();
         let input = dir.join(format!("gpdf-test-cancel-{}.pdf", std::process::id()));
@@ -425,17 +419,16 @@ mod tests {
             exe: PathBuf::from("qpdf"),
             version: (12, 4, 1),
             runner: Arc::new(FakeRunner::ok("")) as Arc<dyn ProcessRunner>,
-            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            running: Arc::new(AtomicBool::new(false)),
         };
         let op = Operation::Info { input: input.clone(), password: None };
-        engine.request_cancel();
+        let preset = AtomicBool::new(true);
         assert!(
-            matches!(engine.run(&op), Err(AppError::Cancelled)),
+            matches!(engine.run_with(&op, &preset), Err(AppError::Cancelled)),
             "preset cancel token must abort before the runner is called"
         );
-        // Token self-clears: the next run proceeds normally.
-        assert!(engine.run(&op).is_ok(), "run after a cancelled one must not stay poisoned");
+        assert!(!preset.load(Ordering::Relaxed), "token self-clears so it cannot poison the next run");
+        assert!(engine.run_with(&op, &preset).is_ok(), "run after a cancelled one must not stay poisoned");
+        assert!(engine.run(&op).is_ok(), "plain run() uses a fresh token");
         let _ = std::fs::remove_file(&input);
     }
 
@@ -497,8 +490,6 @@ mod tests {
             exe: PathBuf::from("qpdf"),
             version: (12, 4, 1),
             runner: Arc::new(FakeRunner::ok("")) as Arc<dyn ProcessRunner>,
-            cancel: Arc::new(AtomicBool::new(false)),
-            running: Arc::new(AtomicBool::new(false)),
         };
         let op = Operation::Info { input: PathBuf::from("definitely-missing-xyz.pdf"), password: None };
         assert!(matches!(engine.run(&op), Err(AppError::InputMissing { .. })));
