@@ -36,10 +36,11 @@ QPDF flags.
   the app, QPDF, Pdfium, and the VC++ runtime (payload staged into
   `installer/payload/`; the Pdfium download is SHA-256-pinned and verified).
   `-Sign -CertThumbprint <t>` code-signs the setup exe.
-- **Linux packages** (`scripts/package-linux.sh <qpdf> <libqpdf.so> <libpdfium.so>`):
-  stages `/usr/lib/gpdf-studio` (app + bundled `qpdf` + `libqpdf` + `libpdfium`,
-  `$ORIGIN` rpath via patchelf), then builds the `.deb` (dpkg-deb) and the
-  `.rpm` (rpmbuild, hand-declared `Requires`, `AutoReqProv: no`).
+- **Linux packages** (`scripts/package-linux.sh <qpdf> <qpdf-lib-dir> <libpdfium.so>`):
+  stages `/usr/lib/gpdf-studio` (app + bundled `qpdf` + the whole QPDF zip
+  `lib/` dir + `libpdfium`, `$ORIGIN` rpath via patchelf), then builds the
+  `.deb` (dpkg-deb) and the `.rpm` (rpmbuild, hand-declared `Requires`,
+  `AutoReqProv: no`).
 - **Portable zip** (`scripts/package-windows.ps1 [-WithQpdf]`): the app plus
   `pdfium.dll` always; QPDF and its DLLs only with `-WithQpdf`.
 
