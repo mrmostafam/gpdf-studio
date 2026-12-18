@@ -22,14 +22,16 @@ pub fn rotate_pdf(
     output: &Path,
     password: Option<&str>,
 ) -> AppResult<RotateReport> {
-    let page_count = super::get_info(engine, input).ok().and_then(|i| i.page_count);
+    let pw = crate::application::engine::password_arg(password);
+    // Password-aware probe: encrypted inputs must still get range-checked.
+    let page_count = super::get_info_with_password(engine, input, pw.as_deref()).ok().and_then(|i| i.page_count);
     pages.validate(page_count)?;
     let op = Operation::Rotate {
         input: input.to_path_buf(),
         pages,
         degrees,
         output: output.to_path_buf(),
-        password: crate::application::engine::password_arg(password),
+        password: pw,
     };
     engine.run(&op)?;
     Ok(RotateReport { output: output.to_path_buf(), degrees, page_count })

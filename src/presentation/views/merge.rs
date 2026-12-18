@@ -10,7 +10,9 @@ use gpui_kit::{
 
 use crate::application::{merge_pdfs, EngineHandle, MergeReport};
 use crate::domain::error::AppError;
-use crate::presentation::components::button::{action_button, button_with_icon, icon_button};
+use crate::presentation::components::button::{
+    action_button, button_with_icon_state, icon_button_state,
+};
 use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::{file_row, format_bytes};
 use crate::presentation::components::text_input::TextInput;
@@ -75,6 +77,11 @@ impl MergeView {
     }
 
     pub fn add_files(&mut self, files: Vec<PathBuf>) {
+        // A drop/pick landing mid-run must not mutate the list under the
+        // in-flight merge or reset Running back to Idle.
+        if self.status.is_running() {
+            return;
+        }
         for f in &files {
             crate::presentation::components::ui::record_recent(f);
         }
@@ -94,6 +101,7 @@ impl MergeView {
         path: PathBuf,
         first: bool,
         last: bool,
+        busy: bool,
     ) -> impl IntoElement {
         let name = path
             .file_name()
@@ -143,6 +151,9 @@ impl MergeView {
             .on_drop::<usize>(move |from, _, cx| {
                 let from = *from;
                 drop_entity.update(cx, |v, cx| {
+                    if v.status.is_running() {
+                        return;
+                    }
                     if from < v.files.len() && from != index {
                         let item = v.files.remove(from);
                         v.files.insert(index.min(v.files.len()), item);
@@ -190,7 +201,7 @@ impl MergeView {
                     ),
             )
             .when(!first, |r| {
-                r.child(icon_button(format!("up-{index}"), IconName::ArrowUp, false, &i18n::tr("Move up", "انقل لأعلى"), move |_, _, cx| {
+                r.child(icon_button_state(format!("up-{index}"), IconName::ArrowUp, false, busy, &i18n::tr("Move up", "انقل لأعلى"), move |_, _, cx| {
                     up_entity.update(cx, |v, cx| {
                         v.files.swap(index - 1, index);
                         cx.notify();
@@ -198,14 +209,14 @@ impl MergeView {
                 }))
             })
             .when(!last, |r| {
-                r.child(icon_button(format!("down-{index}"), IconName::ArrowDown, false, &i18n::tr("Move down", "انقل لأسفل"), move |_, _, cx| {
+                r.child(icon_button_state(format!("down-{index}"), IconName::ArrowDown, false, busy, &i18n::tr("Move down", "انقل لأسفل"), move |_, _, cx| {
                     down_entity.update(cx, |v, cx| {
                         v.files.swap(index, index + 1);
                         cx.notify();
                     });
                 }))
             })
-            .child(icon_button(format!("rm-{index}"), IconName::Trash, true, &i18n::tr("Remove", "إزالة"), move |_, _, cx| {
+            .child(icon_button_state(format!("rm-{index}"), IconName::Trash, true, busy, &i18n::tr("Remove", "إزالة"), move |_, _, cx| {
                 rm_entity.update(cx, |v, cx| {
                     v.files.remove(index);
                     cx.notify();
@@ -256,26 +267,35 @@ impl Render for MergeView {
         let clear_entity = cx.entity();
         let dz_entity = entity.clone();
         let out_entity = cx.entity();
-        let engine = self.engine.lock().unwrap().clone();
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let cancel_token = self.cancel.clone();
         let files = self.files.clone();
         let output = self.output.clone();
         let password_input = self.password_input.clone();
-        let running = matches!(self.status, Status::Running);
+        let running = self.status.is_running();
         let last = self.files.len().saturating_sub(1);
 
         let rows: Vec<_> = self
             .files
             .iter()
             .enumerate()
-            .map(|(i, p)| Self::file_item_row(entity.clone(), i, p.clone(), i == 0, i == last))
+            .map(|(i, p)| Self::file_item_row(entity.clone(), i, p.clone(), i == 0, i == last, running))
             .collect();
 
-        let count_text = i18n::shape_if_ar(&format!(
-            "{} {}",
-            self.files.len(),
-            if i18n::is_ar() { "ملف محدد" } else { "file(s) selected" }
-        ));
+        // One file is not yet mergeable: say so here, at the point of use,
+        // instead of only as an error after clicking Merge.
+        let count_text = if self.files.len() == 1 {
+            i18n::shape_if_ar(&i18n::tr(
+                "1 file selected — add at least one more to merge",
+                "تم اختيار ملف واحد — أضف ملفًا آخر على الأقل للدمج",
+            ))
+        } else {
+            i18n::shape_if_ar(&format!(
+                "{} {}",
+                self.files.len(),
+                if i18n::is_ar() { "ملف محدد" } else { "files selected" }
+            ))
+        };
 
         div()
             .flex()
@@ -300,11 +320,12 @@ impl Render for MergeView {
                 rtl_row()
                     .gap_3()
                     .items_center()
-                    .child(button_with_icon(
+                    .child(button_with_icon_state(
                         "merge-add",
                         Icon::new(IconName::Plus),
                         i18n::tr("Add PDFs…", "إضافة ملفات PDF…"),
                         false,
+                        running,
                         move |_, _, cx| {
                             if let Some(picked) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_files() {
                                 add_entity.update(cx, |v, cx| {
@@ -315,11 +336,12 @@ impl Render for MergeView {
                         },
                     ))
                     .when(!self.files.is_empty(), |r| {
-                        r.child(button_with_icon(
+                        r.child(button_with_icon_state(
                             "merge-clear",
                             Icon::new(IconName::Trash),
                             i18n::tr("Clear all", "مسح الكل"),
                             false,
+                            running,
                             move |_, _, cx| {
                                 clear_entity.update(cx, |v, cx| {
                                     v.files.clear();
@@ -402,7 +424,7 @@ impl Render for MergeView {
                         };
                         let files = files.clone();
                         let output = output.clone();
-                        let pw_text = password_input.read(cx).content().trim().to_string();
+                        let pw_text = password_input.read(cx).content().to_string();
                         let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         cancel_token.store(false, Ordering::Relaxed);
                         let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());

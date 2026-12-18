@@ -68,10 +68,20 @@ impl SplitView {
     }
 
     pub fn set_picked(&mut self, path: PathBuf) {
+        // Change… replaces the primary input (and drops batch extras);
+        // `add_files` alone would append it to the old batch instead.
+        if self.status.is_running() {
+            return;
+        }
+        crate::presentation::components::ui::clear_primary(&mut self.picked, &mut self.extra_files, &mut self.output_dir);
         self.add_files(vec![path]);
     }
 
     pub fn add_files(&mut self, files: Vec<PathBuf>) {
+        // Mid-run drops/picks must not swap files under the in-flight operation.
+        if self.status.is_running() {
+            return;
+        }
         for path in files {
             if self.picked.is_none() {
                 crate::presentation::components::ui::record_recent(&path);
@@ -107,7 +117,7 @@ impl SplitView {
             |report| {
                 let pages = report.input_pages.map(|n| format!(" ({n} {})", i18n::tr("pages", "صفحات"))).unwrap_or_default();
                 let title = i18n::shape_if_ar(&format!("{}{}", i18n::tr("Split complete", "اكتمل التقسيم"), pages));
-                let sub = i18n::shape_if_ar(&format!("{} {}", report.files.len(), if i18n::is_ar() { "ملفات تم إنشاؤها" } else { "file(s) created" }));
+                let sub = i18n::shape_if_ar(&format!("{} {}", report.files.len(), if i18n::is_ar() { "ملفات تم إنشاؤها" } else if report.files.len() == 1 { "file created" } else { "files created" }));
                 let mut extra: Vec<String> = report.files.iter().take(10).map(|f| f.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
                 if report.files.len() > 10 {
                     extra.push(i18n::shape_if_ar(&format!("… {} {}", i18n::tr("and more:", "والمزيد:"), report.files.len() - 10)));
@@ -137,7 +147,7 @@ impl Render for SplitView {
         let dir_entity = cx.entity();
         let mode_each = cx.entity();
         let mode_grouped = cx.entity();
-        let engine = self.engine.lock().unwrap().clone();
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let picked = self.picked.clone();
         let extra_files = self.extra_files.clone();
         let output_dir = self.output_dir.clone();
@@ -146,7 +156,7 @@ impl Render for SplitView {
         let password_input = self.password_input.clone();
         let cancel_token = self.cancel.clone();
         let mode = self.mode;
-        let running = matches!(self.status, Status::Running);
+        let running = self.status.is_running();
         let is_ar = i18n::is_ar();
 
         let mut options = section_card(i18n::tr("Split Options", "خيارات التقسيم"))
@@ -226,6 +236,7 @@ impl Render for SplitView {
                     "split-in",
                     i18n::tr("Input PDF", "ملف PDF المدخل"),
                     path,
+                    running,
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                             browse_entity.update(cx, |v, cx| {
@@ -236,8 +247,7 @@ impl Render for SplitView {
                     },
                     move |_, _, cx| {
                         clear_entity.update(cx, |v, cx| {
-                            v.picked = None;
-                            v.extra_files.clear();
+                            crate::presentation::components::ui::clear_primary(&mut v.picked, &mut v.extra_files, &mut v.output_dir);
                             v.status = Status::Idle;
                             cx.notify();
                         });
@@ -272,7 +282,7 @@ impl Render for SplitView {
                     move |_, _, cx| {
                         let per_file_text = per_file_input.read(cx).content().trim().to_string();
                         let template_text = template_input.read(cx).content().trim().to_string();
-                        let pw_text = password_input.read(cx).content().trim().to_string();
+                        let pw_text = password_input.read(cx).content().to_string();
                         let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         let mut fail = |msg: String| {
                             entity.update(cx, |v, cx| {

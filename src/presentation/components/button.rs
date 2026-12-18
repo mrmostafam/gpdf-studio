@@ -8,38 +8,6 @@ use gpui_kit::{
 use crate::presentation::i18n;
 use crate::presentation::theme::Theme;
 
-/// Standard text button. Primary buttons use the accent fill; secondary use `control_bg`.
-pub fn button(
-    id: impl Into<String>,
-    label: impl Into<String>,
-    primary: bool,
-    on_click: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let bg = if primary { Theme::accent() } else { Theme::control_bg() };
-    let border = if primary { Theme::accent() } else { Theme::border_strong() };
-    let fg = if primary { Theme::on_accent() } else { Theme::text() };
-    div()
-        .id(id.into())
-        .when(primary, |d| d.px_5().py_2p5())
-        .when(!primary, |d| d.px_4().py_2())
-        .rounded_md()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .when(primary, |d| d.shadow_sm())
-        .bg(rgb(bg))
-        .border_1()
-        .border_color(rgb(border))
-        .text_color(rgb(fg))
-        .cursor_pointer()
-        .hover(move |s| s.bg(rgb(if primary { Theme::accent_hover() } else { Theme::hover_bg() })))
-        .on_mouse_up(MouseButton::Left, on_click)
-        .child(label.into())
-}
-
 /// Button with a leading icon (Browse…, Save, etc.), RTL-aware.
 pub fn button_with_icon(
     id: impl Into<String>,
@@ -149,9 +117,25 @@ pub fn icon_button(
     tooltip: &str,
     on_click: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let fg = if danger { Theme::error() } else { Theme::text_muted() };
+    icon_button_state(id, icon, danger, false, tooltip, on_click)
+}
+
+/// Icon button with a disabled state (no hover, no click) for busy views.
+pub fn icon_button_state(
+    id: impl Into<String>,
+    icon: IconName,
+    danger: bool,
+    disabled: bool,
+    tooltip: &str,
+    on_click: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let fg = if danger && !disabled {
+        Theme::error()
+    } else {
+        Theme::text_muted()
+    };
     let tooltip = tooltip.to_string();
-    div()
+    let mut el = div()
         .id(id.into())
         .tooltip(move |_, cx| show_tooltip(tooltip.clone(), cx))
         .w(px(30.0))
@@ -160,19 +144,29 @@ pub fn icon_button(
         .flex()
         .items_center()
         .justify_center()
-        .bg(rgb(Theme::control_bg()))
-        .border_1()
-        .border_color(rgb(Theme::border()))
-        .cursor_pointer()
-        .hover(move |s| {
-            if danger {
-                s.bg(rgba(Theme::error_tint())).border_color(rgb(Theme::error()))
-            } else {
-                s.bg(rgb(Theme::hover_bg())).border_color(rgb(Theme::border_strong()))
-            }
-        })
-        .on_mouse_up(MouseButton::Left, on_click)
-        .child(Icon::new(icon).size(px(14.0)).text_color(rgb(fg)))
+        .border_1();
+    if disabled {
+        // Same quiet treatment as the labeled disabled button (DESIGN.md):
+        // reduced-alpha fill + plain border, so busy ≠ clickable at a glance.
+        el = el
+            .bg(rgba(Theme::with_alpha(Theme::control_bg(), 0xaa)))
+            .border_color(rgb(Theme::border()))
+            .cursor_default();
+    } else {
+        el = el
+            .bg(rgb(Theme::control_bg()))
+            .border_color(rgb(Theme::border()))
+            .cursor_pointer()
+            .hover(move |s| {
+                if danger {
+                    s.bg(rgba(Theme::error_tint())).border_color(rgb(Theme::error()))
+                } else {
+                    s.bg(rgb(Theme::hover_bg())).border_color(rgb(Theme::border_strong()))
+                }
+            })
+            .on_mouse_up(MouseButton::Left, on_click);
+    }
+    el.child(Icon::new(icon).size(px(14.0)).text_color(rgb(fg)))
 }
 
 /// Modern pill toggle switch with label (replaces On/Off buttons).
@@ -234,7 +228,7 @@ pub fn segmented_option(
         .cursor_pointer()
         .text_sm()
         .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-        .bg(if selected { rgb(Theme::accent()) } else { rgba(0x00000000) })
+        .bg(if selected { rgb(Theme::accent()) } else { rgba(Theme::TRANSPARENT) })
         .text_color(rgb(if selected { Theme::on_accent() } else { Theme::text_muted() }))
         .when(!selected, |d| d.hover(|s| s.bg(rgb(Theme::hover_bg())).text_color(rgb(Theme::text()))))
         .on_mouse_up(MouseButton::Left, on_click)
@@ -250,6 +244,9 @@ pub fn segmented_group() -> gpui_kit::Div {
         .border_1()
         .border_color(rgb(Theme::border()))
         .flex()
+        // Long/translated labels wrap to a second row instead of overflowing
+        // the panel at minimum window width.
+        .flex_wrap()
         .when(i18n::is_ar(), |d| d.flex_row_reverse())
         .when(!i18n::is_ar(), |d| d.flex_row())
         .items_center()

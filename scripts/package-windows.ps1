@@ -53,7 +53,19 @@ if ($WithQpdf) {
     $qpdf = Get-Command qpdf -ErrorAction Stop
     Write-Host "Bundling QPDF from $($qpdf.Source)"
     Copy-Item $qpdf.Source $stage
-    Get-ChildItem (Split-Path $qpdf.Source -Parent) -Filter *.dll | Copy-Item -Destination $stage
+    # Explicit list (mirrors $payloadFiles in build-installer.ps1): copying
+    # every *.dll would drag unrelated MSYS2/Conda DLLs into the zip.
+    $qpdfDlls = @(
+        'qpdf30.dll',
+        'concrt140.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll',
+        'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll',
+        'vcruntime140.dll', 'vcruntime140_1.dll'
+    )
+    foreach ($f in $qpdfDlls) {
+        $src = Join-Path (Split-Path $qpdf.Source -Parent) $f
+        if (-not (Test-Path $src)) { throw "QPDF runtime file missing: $src" }
+        Copy-Item $src $stage
+    }
     @"
 GPDF Studio $version (with bundled QPDF)
 

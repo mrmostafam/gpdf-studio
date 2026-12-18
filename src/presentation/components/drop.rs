@@ -17,12 +17,13 @@ pub fn pdf_paths(paths: &ExternalPaths) -> Vec<PathBuf> {
 /// Tools offered in the drop picker: every tool except Home and Settings,
 /// in `Tool::ALL` order (already grouped by section).
 /// PDF paths from command-line args (open-with from Explorer): skip flags,
-/// keep only `.pdf` (case-insensitive), preserve order.
-pub fn pdf_paths_from_args(args: &[String]) -> Vec<PathBuf> {
+/// keep only `.pdf` (case-insensitive), preserve order. Takes `OsString`
+/// so non-UTF8 paths cannot panic the way `env::args()` would.
+pub fn pdf_paths_from_args(args: &[std::ffi::OsString]) -> Vec<PathBuf> {
     args.iter()
-        .filter(|a| !a.starts_with('-'))
+        .filter(|a| !a.to_string_lossy().starts_with('-'))
         .filter(|a| {
-            std::path::Path::new(a.as_str())
+            std::path::Path::new(a)
                 .extension()
                 .is_some_and(|x| x.eq_ignore_ascii_case("pdf"))
         })
@@ -80,9 +81,9 @@ mod tests {
 
     #[test]
     fn pdf_paths_from_args_keeps_only_pdfs() {
-        let args: Vec<String> = ["gpdf-studio.exe", "a.PDF", "--flag", "b.txt", "c.pdf", "-x.pdf"]
+        let args: Vec<std::ffi::OsString> = ["gpdf-studio.exe", "a.PDF", "--flag", "b.txt", "c.pdf", "-x.pdf"]
             .iter()
-            .map(|s| s.to_string())
+            .map(|s| std::ffi::OsString::from(s))
             .collect();
         assert_eq!(
             pdf_paths_from_args(&args),

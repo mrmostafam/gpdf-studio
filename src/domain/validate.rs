@@ -12,13 +12,3 @@ pub enum ValidationStatus {
     Warnings,
     Errors,
 }
-
-impl ValidationStatus {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Clean => "No problems found",
-            Self::Warnings => "Valid, with warnings",
-            Self::Errors => "Problems found",
-        }
-    }
-}

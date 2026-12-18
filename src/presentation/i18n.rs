@@ -13,11 +13,11 @@ pub enum Lang {
 static LANG: RwLock<Lang> = RwLock::new(Lang::En);
 
 pub fn set_lang(lang: Lang) {
-    *LANG.write().unwrap() = lang;
+    *LANG.write().unwrap_or_else(|e| e.into_inner()) = lang;
 }
 
 pub fn lang() -> Lang {
-    *LANG.read().unwrap()
+    *LANG.read().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn is_ar() -> bool {
@@ -95,17 +95,17 @@ pub fn tool_description(tool: Tool) -> String {
         Tool::Split => "تقسيم PDF إلى صفحات منفردة أو مجموعات.",
         Tool::Extract => "حفظ صفحات محددة في ملف جديد.",
         Tool::Organize => "استخراج الصفحات أو إعادة ترتيبها أو حذفها.",
-        Tool::Attachments => "تضمين ملفات داخل PDF أو استخراجها.",
+        Tool::Attachments => "إضافة ملفات إلى PDF أو عرضها أو استخراجها.",
         Tool::Overlay => "ختم صفحات ملف فوق أو تحت مستند آخر.",
         Tool::Rotate => "تدوير الصفحات بمقدار 90 أو 180 أو 270 درجة.",
         Tool::Render => "تحويل الصفحات إلى صور واستخراج النص أو الصور المدمجة.",
         Tool::Encrypt => "حماية PDF بتشفير AES-256 القوي.",
         Tool::Decrypt => "إزالة كلمة المرور من PDF يمكنك فتحه.",
-        Tool::Optimize => "تحسين الحجم والسرعة بشكل هيكلي.",
+        Tool::Optimize => "حجم أصغر وفتح أسرع عبر إعادة هيكلة PDF.",
         Tool::Info => "فحص الصفحات والإصدار وحالة التشفير.",
         Tool::Validate => "التحقق من سلامة بنية PDF.",
-        Tool::DeepInspect => "فحص الكائنات والجداول والتدفقات وتصدير QDF.",
-        Tool::Metadata => "تحرير معلومات المستند وتسميات الصفحات.",
+        Tool::DeepInspect => "فحص بنية PDF الداخلية أو تصديره بتنسيق QDF.",
+        Tool::Metadata => "تحرير تفاصيل المستند وأرقام الصفحات التي يراها القارئ.",
         Tool::Settings => "موقع QPDF وتفضيلات التطبيق والمظهر.",
     })
 }

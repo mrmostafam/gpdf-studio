@@ -50,6 +50,10 @@ impl InfoView {
     }
 
     pub fn set_picked(&mut self, path: PathBuf) {
+        // Mid-run drops/picks must not swap files under the in-flight operation.
+        if matches!(self.status, Status::Running) {
+            return;
+        }
         crate::presentation::components::ui::record_recent(&path);
         self.picked = Some(path);
         self.status = Status::Idle;
@@ -146,7 +150,7 @@ impl Render for InfoView {
         let entity = cx.entity();
         let browse_entity = cx.entity();
         let clear_entity = cx.entity();
-        let engine = self.engine.lock().unwrap().clone();
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let cancel_token = self.cancel.clone();
         let picked = self.picked.clone();
         let password_input = self.password_input.clone();
@@ -179,6 +183,7 @@ impl Render for InfoView {
                     "info-in",
                     i18n::tr("PDF file", "ملف PDF"),
                     path,
+                    running,
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                             browse_entity.update(cx, |v, cx| {

@@ -50,12 +50,12 @@ pub fn sidebar_item(
         .border_color(if selected {
             rgb(Theme::border())
         } else {
-            rgba(0x00000000)
+            rgba(Theme::TRANSPARENT)
         })
         .bg(if selected {
             rgb(Theme::panel_bg())
         } else {
-            rgba(0x00000000)
+            rgba(Theme::TRANSPARENT)
         })
         .text_sm()
         .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
@@ -91,9 +91,9 @@ pub fn sidebar_item(
                     .items_center()
                     .justify_center()
                     .bg(if selected {
-                        rgba(Theme::with_alpha(accent, 0x2e))
+                        rgba(Theme::with_alpha(accent, 0x1f))
                     } else {
-                        rgba(0x00000000)
+                        rgba(Theme::TRANSPARENT)
                     })
                     .tooltip(move |_, cx| {
                         crate::presentation::components::button::show_tooltip(label.clone(), cx)
@@ -111,15 +111,6 @@ pub fn sidebar_item(
             item.flex_row().px_2p5()
         };
         item = item
-            .when(selected, |d| {
-                d.child(
-                    div()
-                        .w(px(3.0))
-                        .h(px(16.0))
-                        .rounded_full()
-                        .bg(rgb(accent)),
-                )
-            })
             .child(
                 div()
                     .w(px(24.0))
@@ -130,9 +121,9 @@ pub fn sidebar_item(
                     .justify_center()
                     .flex_none()
                     .bg(if selected {
-                        rgba(Theme::with_alpha(accent, 0x28))
+                        rgba(Theme::with_alpha(accent, 0x1a))
                     } else {
-                        rgba(0x00000000)
+                        rgba(Theme::TRANSPARENT)
                     })
                     .child(tool_icon(tool).size(px(14.0)).text_color(rgb(if selected {
                         accent

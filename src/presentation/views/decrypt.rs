@@ -52,10 +52,20 @@ impl DecryptView {
     }
 
     pub fn set_picked(&mut self, path: PathBuf) {
+        // Change… replaces the primary input (and drops batch extras);
+        // `add_files` alone would append it to the old batch instead.
+        if self.status.is_running() {
+            return;
+        }
+        crate::presentation::components::ui::clear_primary(&mut self.picked, &mut self.extra_files, &mut self.output);
         self.add_files(vec![path]);
     }
 
     pub fn add_files(&mut self, files: Vec<PathBuf>) {
+        // Mid-run drops/picks must not swap files under the in-flight operation.
+        if self.status.is_running() {
+            return;
+        }
         for path in files {
             if self.picked.is_none() {
                 crate::presentation::components::ui::on_picked(&mut self.output, &path, "decrypted");
@@ -118,7 +128,7 @@ impl Render for DecryptView {
         let browse_entity = cx.entity();
         let clear_entity = cx.entity();
         let out_entity = cx.entity();
-        let engine = self.engine.lock().unwrap().clone();
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let cancel_token = self.cancel.clone();
         let picked = self.picked.clone();
         let extra_files = self.extra_files.clone();
@@ -126,7 +136,7 @@ impl Render for DecryptView {
         let password_input = self.password_input.clone();
         let remove_restrictions = self.remove_restrictions;
         let rr_entity = cx.entity();
-        let running = matches!(self.status, Status::Running);
+        let running = self.status.is_running();
 
         div()
             .flex()
@@ -155,6 +165,7 @@ impl Render for DecryptView {
                     "dec-in",
                     i18n::tr("Encrypted PDF file", "ملف PDF المشفر"),
                     path,
+                    running,
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                             browse_entity.update(cx, |v, cx| {
@@ -165,8 +176,7 @@ impl Render for DecryptView {
                     },
                     move |_, _, cx| {
                         clear_entity.update(cx, |v, cx| {
-                            v.picked = None;
-                            v.extra_files.clear();
+                            crate::presentation::components::ui::clear_primary(&mut v.picked, &mut v.extra_files, &mut v.output);
                             v.status = Status::Idle;
                             cx.notify();
                         });

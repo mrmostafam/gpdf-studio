@@ -3,7 +3,7 @@ use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::{div, prelude::*, rgb, rgba, Context, Entity, FontWeight, Render, Task, Window};
+use gpui_kit::{div, prelude::*, px, rgb, rgba, Context, Entity, FontWeight, MouseButton, Point, Render, ScrollHandle, Task, Window};
 
 use crate::application::{rotate_pdf, EngineHandle, RotateReport};
 use crate::domain::error::AppError;
@@ -32,6 +32,9 @@ pub struct RotateView {
     password_input: Entity<TextInput>,
     page_count: Option<u32>,
     thumbs: Vec<PathBuf>,
+    thumbs_scroll: ScrollHandle,
+    /// While dragging the preview pane thumb: (start mouse y, start scroll offset).
+    thumbs_drag: Option<(f32, f32)>,
     show_thumbs: bool,
     cancel: Arc<AtomicBool>,
     status: Status,
@@ -46,7 +49,8 @@ impl RotateView {
         let saved_angle = get("angle").and_then(|v| v.as_i64()).unwrap_or(90) as i32;
         let angle = if [90, 180, 270].contains(&saved_angle) { saved_angle } else { 90 };
         let clockwise = get("clockwise").and_then(|v| v.as_bool()).unwrap_or(true);
-        let range_init = get("range").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        // Like Extract/Organize: a range is per-document, never restored.
+        let range_init = String::new();
         Self {
             engine,
             picked: None,
@@ -58,6 +62,8 @@ impl RotateView {
             password_input: cx.new(|cx| TextInput::new_localized(cx, "Password (only if the PDF is encrypted)", "كلمة المرور (فقط لو الملف مشفر)", true)),
             page_count: None,
             thumbs: Vec::new(),
+            thumbs_scroll: ScrollHandle::new(),
+            thumbs_drag: None,
             show_thumbs: true,
             cancel: Arc::new(AtomicBool::new(false)),
             status: Status::Idle,
@@ -67,10 +73,20 @@ impl RotateView {
     }
 
     pub fn set_picked(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        // Change… replaces the primary input (and drops batch extras);
+        // `add_files` alone would append it to the old batch instead.
+        if self.status.is_running() {
+            return;
+        }
+        crate::presentation::components::ui::clear_primary(&mut self.picked, &mut self.extra_files, &mut self.output);
         self.add_files(vec![path], cx);
     }
 
     pub fn add_files(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        // Mid-run drops/picks must not swap files under the in-flight operation.
+        if self.status.is_running() {
+            return;
+        }
         for path in files {
             if self.picked.is_none() {
                 crate::presentation::components::ui::on_picked(&mut self.output, &path, "rotated");
@@ -78,15 +94,19 @@ impl RotateView {
                 self.page_count = None;
                 self.cancel.store(false, Ordering::Relaxed);
                 self.thumbs = Vec::new();
+                self.range_input.update(cx, |t, cx| t.set_content_no_window("", cx));
+                self.thumbs_scroll.set_offset(Point::default());
+                self.thumbs_drag = None;
                 self.status = Status::Idle;
-                if let Some(engine) = self.engine.lock().unwrap().clone() {
+                if let Some(engine) = self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone() {
                     let entity = cx.entity();
                     let thumbs_path = path.clone();
+                    let pw_probe = { let t = self.password_input.read(cx).content().trim().to_string(); if t.is_empty() { None } else { Some(t) } };
                     let scoped = crate::application::ScopedEngine::new(engine.clone(), self.cancel.clone());
                     cx.spawn(async move |_, cx| {
                         let count = cx
                             .background_executor()
-                            .spawn(async move { crate::application::get_page_count(&scoped, &path) })
+                            .spawn(async move { crate::application::get_page_count(&scoped, &path, pw_probe.as_deref()) })
                             .await;
                         let _ = cx.update(|cx| {
                             let entity2 = entity.clone();
@@ -143,7 +163,7 @@ impl RotateView {
     fn toggle_page(&mut self, page: u32, cx: &mut Context<Self>) {
         let Some(count) = self.page_count else { return };
         let text = self.range_input.read(cx).content().to_string();
-        let mut pages = PageRange::parse(&text).map(|r| r.expand(count)).unwrap_or_default();
+        let mut pages = crate::presentation::components::ui::pages_for_ui(&text, Some(count));
         if pages.contains(&page) {
             pages.retain(|p| *p != page);
         } else {
@@ -210,7 +230,7 @@ impl Render for RotateView {
         let out_entity = cx.entity();
         let cw_entity = cx.entity();
         let ccw_entity = cx.entity();
-        let engine = self.engine.lock().unwrap().clone();
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let cancel_token = self.cancel.clone();
         let picked = self.picked.clone();
         let extra_files = self.extra_files.clone();
@@ -218,15 +238,35 @@ impl Render for RotateView {
         let range_input = self.range_input.clone();
         let password_input = self.password_input.clone();
         let degrees = if self.clockwise { self.angle } else { -self.angle };
-        let running = matches!(self.status, Status::Running);
-        let selected_pages: Vec<u32> = PageRange::parse(range_input.read(cx).content())
-            .map(|r| r.expand(self.page_count.unwrap_or(0)))
-            .unwrap_or_default();
+        let running = self.status.is_running();
+        let selected_pages: Vec<u32> = crate::presentation::components::ui::pages_for_ui(range_input.read(cx).content(), self.page_count);
+        let thumbs_drag_entity = cx.entity();
+        let thumbs_drag_end_entity = cx.entity();
 
         div()
             .flex()
             .flex_col()
             .gap_4()
+            .on_mouse_move(move |e, _window, cx| {
+                let y = f32::from(e.position.y);
+                let dragging = e.dragging();
+                thumbs_drag_entity.update(cx, |v, cx| {
+                    if !dragging {
+                        v.thumbs_drag = None;
+                        return;
+                    }
+                    let Some((start_y, start_cur)) = v.thumbs_drag else { return };
+                    let max_off = f32::from(v.thumbs_scroll.max_offset().y);
+                    let Some((thumb_h, _)) = crate::presentation::components::ui::thumb_geometry(crate::presentation::components::ui::PREVIEW_TRACK, max_off, start_cur) else { return };
+                    let new_cur = crate::presentation::components::ui::thumb_drag_offset(start_cur, start_y, y, max_off, crate::presentation::components::ui::PREVIEW_TRACK - thumb_h);
+                    let x = v.thumbs_scroll.offset().x;
+                    v.thumbs_scroll.set_offset(Point { x, y: px(-new_cur) });
+                    cx.notify();
+                });
+            })
+            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                thumbs_drag_end_entity.update(cx, |v, _cx| v.thumbs_drag = None);
+            })
             .when(self.picked.is_none(), |col| {
                 col.child(drop_zone(
                     "dz-rotate",
@@ -250,6 +290,7 @@ impl Render for RotateView {
                     "rot-in",
                     i18n::tr("Input PDF", "ملف PDF المدخل"),
                     path,
+                    running,
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                             browse_entity.update(cx, |v, cx| {
@@ -260,8 +301,7 @@ impl Render for RotateView {
                     },
                     move |_, _, cx| {
                         clear_entity.update(cx, |v, cx| {
-                            v.picked = None;
-                            v.extra_files.clear();
+                            crate::presentation::components::ui::clear_primary(&mut v.picked, &mut v.extra_files, &mut v.output);
                             v.page_count = None;
                             v.thumbs.clear();
                             v.status = Status::Idle;
@@ -335,7 +375,7 @@ impl Render for RotateView {
                     )))
                     .child(crate::presentation::components::ui::text_field(range_input.clone(), Theme::FIELD_STD))
                     .child(crate::presentation::components::ui::page_range_chips(range_input.clone(), self.page_count, "rot"))
-                    .child(crate::presentation::components::ui::page_range_hint(range_input.read(cx).content(), self.page_count))
+                    .child(crate::presentation::components::ui::page_range_hint(range_input.read(cx).content(), self.page_count, true))
                     .child(toggle_switch("rot-show-thumbs", i18n::tr("Show page previews", "إظهار معاينة الصفحات"), self.show_thumbs, {
                         let entity = cx.entity();
                         move |_, _, cx| {
@@ -346,10 +386,28 @@ impl Render for RotateView {
                             });
                         }
                     }))
+                    .when(self.show_thumbs && self.picked.is_some() && self.thumbs.is_empty(), |c| {
+                        c.child(crate::presentation::components::ui::thumbs_empty_hint())
+                    })
                     .when(self.show_thumbs && !self.thumbs.is_empty(), |c| {
-                        c.child(crate::presentation::components::ui::thumbnail_grid(cx.entity(), &self.thumbs, &selected_pages, "rot", |v: &mut RotateView, cx, p| {
-                            v.toggle_page(p, cx);
-                        }))
+                        let ent = cx.entity();
+                        c.child(crate::presentation::components::ui::preview_pane(
+                            ent.clone(),
+                            "rot",
+                            &self.thumbs_scroll,
+                            move |e, _, cx| {
+                                cx.stop_propagation();
+                                let y = f32::from(e.position.y);
+                                ent.update(cx, |v, _cx| {
+                                    v.thumbs_drag = Some((y, -f32::from(v.thumbs_scroll.offset().y)));
+                                });
+                            },
+                            &self.thumbs,
+                            &selected_pages,
+                            |v: &mut RotateView, cx, p| {
+                                v.toggle_page(p, cx);
+                            },
+                        ))
                     }),
             )
             .child(file_row(
@@ -381,7 +439,7 @@ impl Render for RotateView {
                     running,
                     move |_, _, cx| {
                         let range_text = range_input.read(cx).content().trim().to_string();
-                        let pw_text = password_input.read(cx).content().trim().to_string();
+                        let pw_text = password_input.read(cx).content().to_string();
                         let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         let mut fail = |msg: String| {
                             entity.update(cx, |v, cx| {
@@ -408,7 +466,7 @@ impl Render for RotateView {
                                 return;
                             }
                         };
-                        crate::presentation::components::ui::save_last_options("rotate", serde_json::json!({"angle": degrees.abs(), "clockwise": degrees >= 0, "range": range_text}));
+                        crate::presentation::components::ui::save_last_options("rotate", serde_json::json!({"angle": degrees.abs(), "clockwise": degrees >= 0}));
                         cancel_token.store(false, Ordering::Relaxed);
                         let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());
                         let all_files: Vec<PathBuf> = picked.iter().cloned().chain(extra_files.iter().cloned()).collect();

@@ -10,7 +10,7 @@ use crate::application::{
     EngineHandle,
 };
 use crate::domain::error::AppError;
-use crate::presentation::components::button::{action_button, button_with_icon};
+use crate::presentation::components::button::{action_button, button_with_icon_state};
 use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::{file_row_id, picked_file_card};
 use crate::presentation::components::text_input::TextInput;
@@ -69,10 +69,20 @@ impl AttachmentsView {
     }
 
     pub fn set_picked(&mut self, path: PathBuf) {
+        // Change… replaces the primary input (and drops batch extras);
+        // `add_files` alone would append it to the old batch instead.
+        if matches!(self.status, Status::Running) {
+            return;
+        }
+        crate::presentation::components::ui::clear_primary(&mut self.picked, &mut self.extra_files, &mut self.output);
         self.add_files(vec![path]);
     }
 
     pub fn add_files(&mut self, files: Vec<PathBuf>) {
+        // Mid-run drops/picks must not swap files under the in-flight operation.
+        if matches!(self.status, Status::Running) {
+            return;
+        }
         for path in files {
             if self.picked.is_none() {
                 crate::presentation::components::ui::on_picked(&mut self.output, &path, "with-attachment");
@@ -86,7 +96,7 @@ impl AttachmentsView {
         self.status = Status::Idle;
     }
 
-    fn entry_row(entity: Entity<Self>, pdf: PathBuf, entry: AttachmentEntry) -> impl IntoElement {
+    fn entry_row(entity: Entity<Self>, pdf: PathBuf, entry: AttachmentEntry, busy: bool) -> impl IntoElement {
         let key = entry.key.clone();
         let shown = entry.filename.clone().unwrap_or_else(|| entry.key.clone());
         let shown = if crate::presentation::i18n::is_ar() {
@@ -135,27 +145,30 @@ impl AttachmentsView {
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(Theme::text()))
-                            .child(shown),
+                            .child(crate::presentation::components::ui::display_line(&shown)),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(Theme::text_dim()))
-                            .child(if desc.is_empty() { format!("key: {key}") } else { format!("key: {key} • {desc}") }),
+                            .child(crate::presentation::components::ui::display_line(
+                                &if desc.is_empty() { format!("key: {key}") } else { format!("key: {key} • {desc}") },
+                            )),
                     ),
             )
-            .child(button_with_icon(
+            .child(button_with_icon_state(
                 format!("attach-ext-{key}"),
                 Icon::new(IconName::FileDown),
                 i18n::tr("Extract…", "استخراج…"),
                 false,
+                busy,
                 move |_, _, cx| {
                     let Some(dest) = rfd::FileDialog::new().set_file_name(&key).save_file() else { return };
-                    let Some(engine) = entity.read(cx).engine.lock().unwrap().clone() else { return };
+                    let Some(engine) = entity.read(cx).engine.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
                     let pdf = pdf.clone();
                     let key = key.clone();
                     let dest2 = dest.clone();
-                    let pw_text = entity.read(cx).password_input.read(cx).content().trim().to_string();
+                    let pw_text = entity.read(cx).password_input.read(cx).content().to_string();
                     let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                     let scoped = crate::application::ScopedEngine::new(engine.clone(), entity.read(cx).cancel.clone());
                     let work = cx.background_executor().spawn(async move {
@@ -202,8 +215,8 @@ impl AttachmentsView {
     fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         match &self.status {
             Status::Idle => status_idle(i18n::tr(
-                "Pick a PDF and a file to embed, choose output, then click Add Attachment. Use List to inspect embedded files.",
-                "اختر PDF وملفًا للتضمين وملف إخراج ثم اضغط إضافة مرفق. استخدم عرض المرفقات لرؤية الملفات المضمّنة.",
+                "Pick a PDF and a file to add, choose an output PDF, then click Add Attachment. Use List to inspect embedded files.",
+                "اختر PDF وملفًا لإضافته وملف إخراج ثم اضغط إضافة مرفق. استخدم عرض المرفقات لرؤية الملفات المضمّنة.",
             )),
             Status::Running => {
                 let entity = cx.entity();
@@ -261,7 +274,7 @@ impl Render for AttachmentsView {
         let attach_entity = cx.entity();
         let out_entity = cx.entity();
         let copy_src_entity = cx.entity();
-        let engine = self.engine.lock().unwrap().clone();
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let picked = self.picked.clone();
         let extra_files = self.extra_files.clone();
         let picked_add = picked.clone();
@@ -289,17 +302,19 @@ impl Render for AttachmentsView {
         let output_copy = output.clone();
         let running = matches!(self.status, Status::Running);
 
+        // Cap rendered rows: a hostile PDF can embed thousands of entries.
         let entry_rows: Vec<_> = self
             .entries
             .iter()
             .filter_map(|e| picked.clone().map(|p| (p, e.clone())))
-            .map(|(p, e)| Self::entry_row(entity.clone(), p, e))
+            .take(100)
+            .map(|(p, e)| Self::entry_row(entity.clone(), p, e, running))
             .collect();
 
-        let embed_card = section_card(i18n::tr("Embed New Attachment", "تضمين مرفق جديد"))
+        let embed_card = section_card(i18n::tr("Add a New Attachment", "إضافة مرفق جديد"))
             .child(file_row_id(
                 "att-file",
-                i18n::tr("File to embed", "الملف المراد تضمينه"),
+                i18n::tr("File to add", "الملف المراد إضافته"),
                 self.attach_file.as_ref(),
                 i18n::tr("No file selected", "لم يتم اختيار ملف"),
                 move |_, _, cx| {
@@ -336,14 +351,15 @@ impl Render for AttachmentsView {
             .child(field_label(i18n::tr("Key prefix (optional)", "بادئة المفتاح (اختياري)")))
             .child(crate::presentation::components::ui::text_field(prefix_input.clone(), Theme::FIELD_STD))
             .child(
-                rtl_row().child(button_with_icon(
+                rtl_row().child(button_with_icon_state(
                     "attach-copy",
                     Icon::new(IconName::Copy),
                     i18n::tr("Copy Attachments to Output", "نسخ المرفقات إلى الإخراج"),
                     false,
+                    running,
                     move |_, _, cx| {
                         let prefix = prefix_input.read(cx).content().trim().to_string();
-                        let pw_text = password_copy.read(cx).content().trim().to_string();
+                        let pw_text = password_copy.read(cx).content().to_string();
                         let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         let mut fail = |msg: String| {
                             entity_copy.update(cx, |v, cx| {
@@ -439,6 +455,7 @@ impl Render for AttachmentsView {
                     "att-in",
                     i18n::tr("Target PDF", "ملف PDF المستهدف"),
                     path,
+                    running,
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                             browse_entity.update(cx, |v, cx| {
@@ -449,8 +466,7 @@ impl Render for AttachmentsView {
                     },
                     move |_, _, cx| {
                         clear_entity.update(cx, |v, cx| {
-                            v.picked = None;
-                            v.extra_files.clear();
+                            crate::presentation::components::ui::clear_primary(&mut v.picked, &mut v.extra_files, &mut v.output);
                             v.entries.clear();
                             v.status = Status::Idle;
                             cx.notify();
@@ -485,7 +501,7 @@ impl Render for AttachmentsView {
                         "attach-add",
                         Icon::new(IconName::Paperclip),
                         if running {
-                            i18n::tr("Working…", "جارٍ العمل…")
+                            i18n::tr("Adding attachment…", "جارٍ إضافة المرفق…")
                         } else {
                             i18n::tr("Add Attachment", "إضافة مرفق")
                         },
@@ -493,7 +509,7 @@ impl Render for AttachmentsView {
                         move |_, _, cx| {
                             let fname = filename_input.read(cx).content().trim().to_string();
                             let desc = desc_input.read(cx).content().trim().to_string();
-                            let pw_text = password_add.read(cx).content().trim().to_string();
+                            let pw_text = password_add.read(cx).content().to_string();
                             let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                             let mut fail = |msg: String| {
                                 entity_add.update(cx, |v, cx| {
@@ -506,7 +522,7 @@ impl Render for AttachmentsView {
                                 return;
                             };
                             let Some(file) = attach_file.clone() else {
-                                fail(i18n::tr("Choose a file to embed first.", "اختر ملفًا للتضمين أولًا."));
+                                fail(i18n::tr("Choose a file to add first.", "اختر ملفًا لإضافته أولًا."));
                                 return;
                             };
                             let Some(output) = output.clone() else {
@@ -592,11 +608,12 @@ impl Render for AttachmentsView {
                             });
                         },
                     ))
-                    .child(button_with_icon(
+                    .child(button_with_icon_state(
                         "attach-list",
                         Icon::new(IconName::FileSearch),
                         i18n::tr("List Attachments", "عرض المرفقات"),
                         false,
+                        running,
                         move |_, _, cx| {
                             let mut fail = |msg: String| {
                                 entity_list.update(cx, |v, cx| {
@@ -612,7 +629,7 @@ impl Render for AttachmentsView {
                                 fail(i18n::shape_if_ar(&AppError::QpdfNotFound.user_message()));
                                 return;
                             };
-                            let pw_text = password_list.read(cx).content().trim().to_string();
+                            let pw_text = password_list.read(cx).content().to_string();
                             let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                             cancel_list.store(false, Ordering::Relaxed);
                             let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_list.clone());
@@ -632,10 +649,18 @@ impl Render for AttachmentsView {
                                                     let n = list.len();
                                                     v.entries = list;
                                                     Status::Done {
-                                                        message: i18n::shape_if_ar(&format!(
-                                                            "{n} {}",
-                                                            if i18n::is_ar() { "مرفقًا مضمّنًا" } else { "attachment(s) embedded" }
-                                                        )),
+                                                        // Zero is a result, not a blank: say so and name the way to add one.
+                                                        message: i18n::shape_if_ar(&if n == 0 {
+                                                            i18n::tr(
+                                                                "No attachments embedded in this PDF. Add one with “Add Attachment” above.",
+                                                                "لا توجد مرفقات مضمّنة في هذا الملف. أضف واحدًا بـ«إضافة مرفق» أعلاه.",
+                                                            )
+                                                        } else {
+                                                            format!(
+                                                                "{n} {}",
+                                                                if i18n::is_ar() { "مرفقًا مضمّنًا" } else if n == 1 { "attachment embedded" } else { "attachments embedded" }
+                                                            )
+                                                        }),
                                                         reveal: None,
                                                     }
                                                 }
@@ -668,9 +693,19 @@ impl Render for AttachmentsView {
         .child(self.status_panel(cx));
 
         if !entry_rows.is_empty() {
+            let mut rows = div().flex().flex_col().gap_2().children(entry_rows);
+            if self.entries.len() > 100 {
+                rows = rows.child(div().text_xs().text_color(rgb(Theme::text_dim())).child(
+                    i18n::shape_if_ar(&format!(
+                        "… {} {}",
+                        i18n::tr("and more:", "والمزيد:"),
+                        self.entries.len() - 100
+                    )),
+                ));
+            }
             root = root.child(
                 section_card(i18n::tr("Embedded Attachments", "المرفقات المضمّنة"))
-                    .child(div().flex().flex_col().gap_2().children(entry_rows)),
+                    .child(rows),
             );
         }
         root

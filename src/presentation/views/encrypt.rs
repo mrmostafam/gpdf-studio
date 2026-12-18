@@ -103,10 +103,20 @@ impl EncryptView {
     }
 
     pub fn set_picked(&mut self, path: PathBuf) {
+        // Change… replaces the primary input (and drops batch extras);
+        // `add_files` alone would append it to the old batch instead.
+        if self.status.is_running() {
+            return;
+        }
+        crate::presentation::components::ui::clear_primary(&mut self.picked, &mut self.extra_files, &mut self.output);
         self.add_files(vec![path]);
     }
 
     pub fn add_files(&mut self, files: Vec<PathBuf>) {
+        // Mid-run drops/picks must not swap files under the in-flight operation.
+        if self.status.is_running() {
+            return;
+        }
         for path in files {
             if self.picked.is_none() {
                 crate::presentation::components::ui::on_picked(&mut self.output, &path, "encrypted");
@@ -218,7 +228,7 @@ impl Render for EncryptView {
         let out_entity = cx.entity();
         let copy_toggle_entity = cx.entity();
         let src_entity = cx.entity();
-        let engine = self.engine.lock().unwrap().clone();
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let cancel_token = self.cancel.clone();
         let picked = self.picked.clone();
         let extra_files = self.extra_files.clone();
@@ -231,7 +241,7 @@ impl Render for EncryptView {
         let copy_source = self.copy_source.clone();
         let copy_pw_input = self.copy_pw_input.clone();
         let user_len = self.user_input.read(cx).content().chars().count();
-        let running = matches!(self.status, Status::Running);
+        let running = self.status.is_running();
         let is_ar = i18n::is_ar();
 
         let strength = if user_len == 0 {
@@ -278,6 +288,7 @@ impl Render for EncryptView {
                     "enc-in",
                     i18n::tr("Input PDF", "ملف PDF المدخل"),
                     path,
+                    running,
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                             browse_entity.update(cx, |v, cx| {
@@ -288,8 +299,7 @@ impl Render for EncryptView {
                     },
                     move |_, _, cx| {
                         clear_entity.update(cx, |v, cx| {
-                            v.picked = None;
-                            v.extra_files.clear();
+                            crate::presentation::components::ui::clear_primary(&mut v.picked, &mut v.extra_files, &mut v.output);
                             v.status = Status::Idle;
                             cx.notify();
                         });

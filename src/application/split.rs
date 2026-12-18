@@ -21,6 +21,48 @@ pub(crate) fn expected_split_names(template: &str, per_file: u32, total_pages: u
     (1..=parts).map(|i| split_name(template, i)).collect()
 }
 
+/// (prefix, suffix, specifier_len) spans of every `%d` / `%0Nd` in `template`.
+fn specifier_spans(template: &str) -> Vec<(usize, usize)> {
+    let bytes = template.as_bytes();
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let rest = &template[i + 1..];
+            let width_len = if rest.starts_with('0') {
+                1 + rest[1..].bytes().take_while(|b| b.is_ascii_digit()).count()
+            } else {
+                0
+            };
+            if rest[width_len..].starts_with('d') {
+                spans.push((i, i + 1 + width_len + 1));
+                i += 1 + width_len + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    spans
+}
+
+fn template_specifier_count(template: &str) -> usize {
+    specifier_spans(template).len()
+}
+
+/// Does `name` look like a split output of `template` (prefix + number +
+/// suffix)? Used for the unknown-page-count collision fallback.
+fn name_matches_template(name: &str, template: &str) -> bool {
+    let spans = specifier_spans(template);
+    let [(start, end)] = spans.as_slice() else {
+        return false;
+    };
+    let (prefix, suffix) = (&template[..*start], &template[*end..]);
+    let Some(middle) = name.strip_prefix(prefix).and_then(|n| n.strip_suffix(suffix)) else {
+        return false;
+    };
+    !middle.is_empty() && middle.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn split_name(template: &str, index: u32) -> String {
     if let Some(start) = template.find("%0") {
         let rest = &template[start + 2..];
@@ -49,6 +91,21 @@ pub(crate) fn first_collision(expected: &[PathBuf], input: &Path) -> Option<Path
     expected.iter().find(|p| p.as_path() == input || p.is_file()).cloned()
 }
 
+/// First existing file in `dir` whose name matches the split template (or
+/// the input itself): the collision guard when the page count is unknown.
+pub(crate) fn first_template_collision(dir: &Path, template: &str, input: &Path) -> Option<PathBuf> {
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.as_path() == input || (path.is_file() && name_matches_template(&name, template)) {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
 /// Split `input` into `output_dir` using `name_template` (must contain `%d`).
 pub fn split_pdf(
     engine: &dyn PdfEngine,
@@ -61,10 +118,18 @@ pub fn split_pdf(
     if per_file == 0 {
         return Err(AppError::Other("pages per file must be at least 1".into()));
     }
-    if !name_template.contains("%d") && !name_template.contains("%0") {
-        return Err(AppError::Other(
-            "file name must contain %d (e.g. page-%d.pdf) so each part gets a unique name".into(),
-        ));
+    match template_specifier_count(name_template) {
+        0 => {
+            return Err(AppError::Other(
+                "file name must contain %d (e.g. page-%d.pdf) so each part gets a unique name".into(),
+            ));
+        }
+        1 => {}
+        _ => {
+            return Err(AppError::Other(
+                "file name must contain exactly one %d (e.g. page-%d.pdf)".into(),
+            ));
+        }
     }
     let pw = crate::application::engine::password_arg(password);
     // Page count via the password-aware probe so encrypted inputs still get
@@ -90,6 +155,14 @@ pub fn split_pdf(
                 AppError::OutputExists { path: hit }
             });
         }
+    } else if let Some(hit) = first_template_collision(output_dir, name_template, input) {
+        // Page count unknown (probe failed): refuse to overwrite anything
+        // that already matches the naming pattern.
+        return Err(if hit.as_path() == input {
+            AppError::Other(format!("split output would overwrite the input file: {}", hit.display()))
+        } else {
+            AppError::OutputExists { path: hit }
+        });
     }
     let before: std::collections::HashSet<PathBuf> = if expected.is_none() {
         snapshot_pdfs(output_dir)
@@ -149,6 +222,35 @@ mod tests {
         // Fresh names: no collision.
         assert_eq!(first_collision(&[dir.join("new-1.pdf")], &input), None);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn template_specifier_counting() {
+        assert_eq!(template_specifier_count("page-%d.pdf"), 1);
+        assert_eq!(template_specifier_count("p-%03d.pdf"), 1);
+        assert_eq!(template_specifier_count("%03d-%d.pdf"), 2);
+        assert_eq!(template_specifier_count("plain.pdf"), 0);
+        assert_eq!(template_specifier_count("100%.pdf"), 0);
+    }
+
+    #[test]
+    fn template_matching_and_fallback_collision() {
+        assert!(name_matches_template("page-12.pdf", "page-%d.pdf"));
+        assert!(name_matches_template("p-001.pdf", "p-%03d.pdf"));
+        assert!(!name_matches_template("page-x.pdf", "page-%d.pdf"));
+        assert!(!name_matches_template("other-1.pdf", "page-%d.pdf"));
+        assert!(!name_matches_template("page-.pdf", "page-%d.pdf"));
+
+        // Unknown page count: a pre-existing file matching the template
+        // must still be flagged instead of overwritten blindly.
+        let dir = std::env::temp_dir().join(format!("gpdf-split-tmpl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let existing = dir.join("page-7.pdf");
+        std::fs::write(&existing, b"%PDF-old").unwrap();
+        let input = dir.join("book.pdf");
+        assert_eq!(first_template_collision(&dir, "page-%d.pdf", &input), Some(existing));
+        assert_eq!(first_template_collision(&dir, "part-%d.pdf", &input), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

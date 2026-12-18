@@ -66,6 +66,22 @@ impl gpui_kit::AssetSource for AppAssets {
     }
 }
 
+/// Is a saved window rect reachable on some display? Requires a decent
+/// overlap (>= 120x48 px) so a sliver of titlebar peeking from an edge —
+/// or a window restored onto a since-removed monitor — counts as hidden.
+/// Rects are `(left, top, right, bottom)`; no displays means visible
+/// (never discard bounds on a headless/exotic setup).
+fn window_on_display(x: f32, y: f32, w: f32, h: f32, displays: &[(f32, f32, f32, f32)]) -> bool {
+    if displays.is_empty() {
+        return true;
+    }
+    displays.iter().any(|&(l, t, r, b)| {
+        let overlap_w = (x + w).min(r) - x.max(l);
+        let overlap_h = (y + h).min(b) - y.max(t);
+        overlap_w >= 120.0 && overlap_h >= 48.0
+    })
+}
+
 fn main() {
     infrastructure::logging::init();
     info!("gpdf-studio starting");
@@ -110,8 +126,25 @@ fn main() {
         // PDFs passed on the command line (Open with / drag from Explorer):
         // shown through the Home drop picker on startup.
         let initial_files: Vec<std::path::PathBuf> =
-            pdf_paths_from_args(&std::env::args().skip(1).collect::<Vec<_>>());
-        let saved_window = infrastructure::config::load().window.filter(|w| w.width >= 680.0 && w.height >= 480.0);
+            pdf_paths_from_args(&std::env::args_os().skip(1).collect::<Vec<_>>());
+        // Saved bounds are only honored when the window would land on a
+        // currently connected display (a removed monitor otherwise leaves
+        // an invisible, unreachable window).
+        let displays: Vec<(f32, f32, f32, f32)> = cx
+            .displays()
+            .iter()
+            .map(|d| {
+                let b = d.bounds();
+                let l = f32::from(b.origin.x);
+                let t = f32::from(b.origin.y);
+                (l, t, l + f32::from(b.size.width), t + f32::from(b.size.height))
+            })
+            .collect();
+        let saved_window = infrastructure::config::load().window.filter(|w| {
+            w.width >= 680.0
+                && w.height >= 480.0
+                && window_on_display(w.x, w.y, w.width, w.height, &displays)
+        });
         let bounds = match saved_window {
             Some(w) => Bounds {
                 origin: gpui_kit::point(px(w.x), px(w.y)),
@@ -139,7 +172,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{themed_logo_svg, AppAssets};
+    use super::{themed_logo_svg, window_on_display, AppAssets};
 
     #[test]
     fn app_assets_loads_absolute_thumbnail_path() {
@@ -166,5 +199,23 @@ mod tests {
         );
         assert!(themed_logo_svg("logo-xyz.svg").is_none(), "bad hex rejected");
         assert!(themed_logo_svg("other.svg").is_none(), "non-logo paths ignored");
+    }
+
+    #[test]
+    fn saved_window_must_land_on_a_connected_display() {
+        // Primary 1920x1080 at origin; secondary to its left (negative x).
+        let displays = [(0.0, 0.0, 1920.0, 1080.0), (-1280.0, 0.0, 0.0, 1024.0)];
+        // Fully on the primary / on the left monitor: visible.
+        assert!(window_on_display(100.0, 100.0, 1100.0, 700.0, &displays));
+        assert!(window_on_display(-1200.0, 50.0, 1100.0, 700.0, &displays));
+        // Straddling the bezel with plenty on both sides: visible.
+        assert!(window_on_display(-200.0, 50.0, 1100.0, 700.0, &displays));
+        // Restored onto a since-removed monitor to the right: hidden.
+        assert!(!window_on_display(3000.0, 100.0, 1100.0, 700.0, &displays));
+        // Only a sliver on screen (titlebar unreachable): hidden.
+        assert!(!window_on_display(1850.0, 100.0, 1100.0, 700.0, &displays));
+        assert!(!window_on_display(100.0, 1050.0, 1100.0, 700.0, &displays));
+        // No display info (headless/exotic): keep the saved bounds.
+        assert!(window_on_display(99999.0, 99999.0, 1100.0, 700.0, &[]));
     }
 }

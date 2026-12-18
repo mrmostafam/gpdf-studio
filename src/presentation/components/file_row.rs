@@ -4,7 +4,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::{div, prelude::*, px, rgb, rgba, App, FontWeight, MouseUpEvent, Window};
 
-use crate::presentation::components::button::{button_with_icon, icon_button};
+use crate::presentation::components::button::{button_with_icon, button_with_icon_state, icon_button_state};
 use crate::presentation::i18n;
 use crate::presentation::theme::Theme;
 
@@ -24,12 +24,17 @@ pub fn suggest_output(input: &Path, suffix: &str) -> PathBuf {
 
 /// Format byte count into human-readable units.
 pub fn format_bytes(bytes: u64) -> String {
-    if bytes < 1024 {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
         format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
     } else {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+        format!("{value:.1} {}", UNITS[unit])
     }
 }
 
@@ -38,10 +43,13 @@ fn file_size_label(path: &Path) -> Option<String> {
 }
 
 /// Selected input PDF card showing file name, directory, file size, Change, and Clear buttons.
+/// While `busy` (an operation is running on this file) Change/Clear are inert
+/// so the file cannot be swapped under the in-flight run.
 pub fn picked_file_card(
     id: &str,
     label: impl AsRef<str>,
     path: &PathBuf,
+    busy: bool,
     on_change: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
     on_clear: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -86,7 +94,8 @@ pub fn picked_file_card(
         );
     }
     if !dir.is_empty() {
-        meta = meta.child(div().text_xs().text_color(rgb(Theme::text_dim())).child(dir));
+        // Long paths must shrink/wrap inside the card, not push buttons out.
+        meta = meta.child(div().flex_1().min_w_0().text_xs().text_color(rgb(Theme::text_dim())).child(dir));
     }
 
     Theme::panel()
@@ -131,14 +140,15 @@ pub fn picked_file_card(
                     )
                     .child(meta),
             )
-            .child(button_with_icon(
+            .child(button_with_icon_state(
                 format!("{id}-change"),
                 Icon::new(IconName::FolderOpen),
                 i18n::tr("Change…", "تغيير…"),
                 false,
+                busy,
                 on_change,
             ))
-            .child(icon_button(format!("{id}-clear"), IconName::X, true, &i18n::tr("Clear", "مسح"), on_clear)),
+            .child(icon_button_state(format!("{id}-clear"), IconName::X, true, busy, &i18n::tr("Clear", "مسح"), on_clear)),
         )
 }
 
@@ -224,5 +234,16 @@ mod tests {
             PathBuf::from("a.b-rotated.pdf")
         );
         assert_eq!(suggest_output(Path::new("noext"), "x"), PathBuf::from("noext-x.pdf"));
+    }
+
+    #[test]
+    fn format_bytes_scales_past_megabytes() {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1024), "1.0 KB");
+        assert_eq!(format_bytes(1024 * 1024), "1.0 MB");
+        assert_eq!(format_bytes(1024 * 1024 * 1024), "1.0 GB");
+        assert_eq!(format_bytes(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
+        assert_eq!(format_bytes(1024u64 * 1024 * 1024 * 1024), "1.0 TB");
     }
 }

@@ -133,11 +133,11 @@ impl PdfEngine for QpdfEngine {
         if cancel_token.swap(false, Ordering::Relaxed) {
             return Err(AppError::Cancelled);
         }
-        let result = self.run_inner(op, cancel_token);
-        if matches!(result, Err(AppError::Cancelled)) {
-            cancel_token.store(false, Ordering::Relaxed);
-        }
-        result
+        // NOTE: a mid-run cancel deliberately leaves the token set. The
+        // use-cases probe-then-run on one token and swallow probe errors
+        // (.ok()), so clearing here would let the real op execute anyway.
+        // The next call on this token aborts at the swap above (and clears).
+        self.run_inner(op, cancel_token)
     }
 }
 
@@ -168,8 +168,11 @@ impl QpdfEngine {
                     &tmp,
                     pw_path.as_deref(),
                 );
-                let out = self.runner.run_cancellable(&self.exe, &args, cancel_token)?;
-                let mapped = map_result(op, out);
+                let out = self.runner.run_cancellable(&self.exe, &args, cancel_token);
+                let mapped = match out {
+                    Ok(out) => map_result(op, out),
+                    Err(e) => Err(e),
+                };
                 Self::cleanup(&tmp);
                 mapped
             })();
@@ -429,6 +432,43 @@ mod tests {
         assert!(!preset.load(Ordering::Relaxed), "token self-clears so it cannot poison the next run");
         assert!(engine.run_with(&op, &preset).is_ok(), "run after a cancelled one must not stay poisoned");
         assert!(engine.run(&op).is_ok(), "plain run() uses a fresh token");
+        let _ = std::fs::remove_file(&input);
+    }
+
+    #[test]
+    fn cancelled_run_keeps_token_set_so_the_followup_call_aborts_too() {
+        // Use-cases probe (Info) then run the real op on the same token,
+        // swallowing probe errors with .ok(). If cancel lands during the
+        // probe, the token must stay set so the real op aborts at entry
+        // instead of running to completion.
+        let dir = std::env::temp_dir();
+        let input = dir.join(format!("gpdf-test-cancel2-{}.pdf", std::process::id()));
+        std::fs::write(&input, b"%PDF-fake").unwrap();
+        let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let release = Arc::new(AtomicBool::new(false));
+        let engine: Arc<dyn PdfEngine> = Arc::new(QpdfEngine {
+            exe: PathBuf::from("qpdf"),
+            version: (12, 4, 1),
+            runner: Arc::new(GatedRunner { started: started.clone(), release: release.clone() }),
+        });
+        let op = Operation::Info { input: input.clone(), password: None };
+        let token = Arc::new(AtomicBool::new(false));
+        let running = {
+            let engine = engine.clone();
+            let op = op.clone();
+            let token = token.clone();
+            std::thread::spawn(move || engine.run_with(&op, &token))
+        };
+        wait_for_started(&started, 1);
+        token.store(true, Ordering::SeqCst);
+        assert!(matches!(running.join().unwrap(), Err(AppError::Cancelled)));
+        assert!(token.load(Ordering::SeqCst), "mid-run cancel must leave the token set");
+        release.store(true, Ordering::SeqCst);
+        assert!(
+            matches!(engine.run_with(&op, &token), Err(AppError::Cancelled)),
+            "the follow-up call on the same token must abort at entry"
+        );
+        assert!(engine.run_with(&op, &token).is_ok(), "token self-clears on that abort");
         let _ = std::fs::remove_file(&input);
     }
 

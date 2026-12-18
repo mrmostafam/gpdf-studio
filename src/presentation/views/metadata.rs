@@ -94,13 +94,18 @@ impl MetadataView {
     }
 
     pub fn set_picked(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        crate::presentation::components::ui::on_picked(&mut self.output, &path, "metadata");
+        // Mid-run drops/picks must not swap files under the in-flight operation.
+        if matches!(self.status, Status::Running) {
+            return;
+        }
+        crate::presentation::components::ui::record_recent(&path);
+        crate::presentation::components::ui::replace_output(&mut self.output, &path, "metadata");
         self.picked = Some(path.clone());
         self.status = Status::Idle;
         // Prefill the fields with the file's current /Info values.
-        if let Some(engine) = self.engine.lock().unwrap().clone() {
+        if let Some(engine) = self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             let entity = cx.entity();
-            let pw_text = self.password_input.read(cx).content().trim().to_string();
+            let pw_text = self.password_input.read(cx).content().to_string();
             let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
             self.cancel.store(false, Ordering::Relaxed);
             let scoped = crate::application::ScopedEngine::new(engine.clone(), self.cancel.clone());
@@ -198,7 +203,7 @@ impl Render for MetadataView {
         let browse_entity = cx.entity();
         let clear_entity = cx.entity();
         let out_entity = cx.entity();
-        let engine = self.engine.lock().unwrap().clone();
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let picked = self.picked.clone();
         let output = self.output.clone();
         let mode = self.mode;
@@ -239,6 +244,7 @@ impl Render for MetadataView {
                     "md-in",
                     i18n::tr("Input PDF", "ملف PDF المدخل"),
                     path,
+                    running,
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                             browse_entity.update(cx, |v, cx| {
@@ -250,6 +256,7 @@ impl Render for MetadataView {
                     move |_, _, cx| {
                         clear_entity.update(cx, |v, cx| {
                             v.picked = None;
+                            v.output = None;
                             v.status = Status::Idle;
                             cx.notify();
                         });
@@ -344,7 +351,7 @@ impl Render for MetadataView {
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty())
                         .collect();
-                    let pw_text = password_input.read(cx).content().trim().to_string();
+                    let pw_text = password_input.read(cx).content().to_string();
                     let password = if pw_text.is_empty() { None } else { Some(pw_text) };
                     let mut fail = |msg: String| {
                         entity.update(cx, |v, cx| {

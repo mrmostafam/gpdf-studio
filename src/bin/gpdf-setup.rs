@@ -5,7 +5,8 @@
 //! Keep the file list in sync with `build.rs` (`SETUP_PAYLOAD`).
 //!
 //! GUI: single-window setup like the app itself (Mica + dark + violet).
-//! Headless: `--install --quiet [--dir <path>]` / `--uninstall --quiet`.
+//! Headless: `--install --quiet [--dir <path>] [--no-desktop]
+//! [--no-start-menu] [--no-pdf-assoc]` / `--uninstall --quiet`.
 
 #![windows_subsystem = "windows"]
 
@@ -97,6 +98,26 @@ fn dir_arg(args: &[String]) -> Option<PathBuf> {
     args.windows(2)
         .find(|w| w[0].eq_ignore_ascii_case("--dir"))
         .map(|w| PathBuf::from(&w[1]))
+}
+
+/// `(desktop, start_menu, pdf_assoc)` for a headless install: all on by
+/// default, each opt-out via `--no-desktop` / `--no-start-menu` /
+/// `--no-pdf-assoc` (slash form accepted too).
+fn headless_options(args: &[String]) -> (bool, bool, bool) {
+    let has = |flag: &str| {
+        args.iter()
+            .any(|a| a.eq_ignore_ascii_case(flag) || a.eq_ignore_ascii_case(&format!("/{}", flag.trim_start_matches('-'))))
+    };
+    (!has("--no-desktop"), !has("--no-start-menu"), !has("--no-pdf-assoc"))
+}
+
+static UNINSTALL_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Unique temp script path per uninstall (pid + counter): a predictable
+/// name could be replaced between our write and PowerShell reading it.
+fn uninstall_script_path() -> PathBuf {
+    let n = UNINSTALL_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!("gpdf-studio-uninstall-{}-{n}.ps1", std::process::id()))
 }
 
 fn default_dir() -> PathBuf {
@@ -348,8 +369,12 @@ fn uninstall_from(dir: &Path) -> Result<(), String> {
     // paths with spaces, so write a temp script instead. It sleeps first
     // so this process can exit and unlock `uninstall.exe`, then removes
     // only the known payload files (the folder goes only if now empty).
-    let script_path = std::env::temp_dir().join("gpdf-studio-uninstall.ps1");
-    let mut script = String::from("Start-Sleep -Seconds 2\n");
+    let script_path = uninstall_script_path();
+    // Close the app first, or its locked exe silently survives the
+    // "successful" uninstall (shortcuts/registry already gone).
+    let mut script = String::from(
+        "Start-Sleep -Seconds 2\nGet-Process gpdf-studio -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\nStart-Sleep -Milliseconds 500\n",
+    );
     let mut names: Vec<String> = PAYLOAD.iter().map(|(n, _)| n.to_string()).collect();
     names.push("uninstall.exe".to_string());
     for name in &names {
@@ -553,7 +578,7 @@ impl SetupView {
                 let _ = weak.update(cx, |v, cx| {
                     if let Some(shared) = v.shared.clone() {
                         let (progress, status, done, error) = {
-                            let s = shared.lock().unwrap();
+                            let s = shared.lock().unwrap_or_else(|e| e.into_inner());
                             (s.progress, s.status.clone(), s.done, s.error.clone())
                         };
                         v.progress = progress;
@@ -597,11 +622,11 @@ impl SetupView {
         let (desktop, start_menu, pdf_assoc) = (self.desktop, self.start_menu, self.pdf_assoc);
         std::thread::spawn(move || {
             let result = install_to(&dir, desktop, start_menu, pdf_assoc, &move |p, name| {
-                let mut s = for_progress.lock().unwrap();
+                let mut s = for_progress.lock().unwrap_or_else(|e| e.into_inner());
                 s.progress = p;
                 s.status = name.to_string();
             });
-            let mut s = for_thread.lock().unwrap();
+            let mut s = for_thread.lock().unwrap_or_else(|e| e.into_inner());
             s.done = true;
             if s.progress < 1.0 {
                 s.progress = 1.0;
@@ -1242,7 +1267,7 @@ fn run_gui(mode: Mode) {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     let exe_name = std::env::current_exe()
         .ok()
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
@@ -1253,7 +1278,8 @@ fn main() {
         let code = match mode {
             Mode::Install => {
                 let dir = dir_arg(&args).unwrap_or_else(default_dir);
-                match install_to(&dir, true, true, true, &|_, _| {}) {
+                let (desktop, start_menu, pdf_assoc) = headless_options(&args);
+                match install_to(&dir, desktop, start_menu, pdf_assoc, &|_, _| {}) {
                     Ok(_) => 0,
                     Err(e) => {
                         eprintln!("install failed: {e}");
@@ -1344,5 +1370,25 @@ mod tests {
         assert!(is_quiet(&["--quiet".to_string()]));
         assert!(is_quiet(&["/S".to_string()]));
         assert!(!is_quiet(&["--dir".to_string(), "/data".to_string()]));
+    }
+
+    #[test]
+    fn headless_options_default_on_and_honor_no_flags() {
+        assert_eq!(headless_options(&["--quiet".to_string()]), (true, true, true));
+        assert_eq!(
+            headless_options(&["--quiet".to_string(), "--no-desktop".to_string(), "--no-pdf-assoc".to_string()]),
+            (false, true, false)
+        );
+        assert_eq!(headless_options(&["/NO-START-MENU".to_string()]), (true, false, true));
+    }
+
+    #[test]
+    fn uninstall_script_paths_are_unique_per_call() {
+        // A fixed %TEMP% name could be planted between write and execute.
+        let a = uninstall_script_path();
+        let b = uninstall_script_path();
+        assert_ne!(a, b);
+        assert!(a.to_string_lossy().contains(&std::process::id().to_string()));
+        assert!(a.to_string_lossy().ends_with(".ps1"));
     }
 }

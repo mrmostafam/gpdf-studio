@@ -104,7 +104,12 @@ impl InspectView {
     }
 
     pub fn set_picked(&mut self, path: PathBuf) {
-        crate::presentation::components::ui::on_picked(&mut self.output, &path, "qdf");
+        // Mid-run drops/picks must not swap files under the in-flight operation.
+        if matches!(self.status, Status::Running) {
+            return;
+        }
+        crate::presentation::components::ui::record_recent(&path);
+        crate::presentation::components::ui::replace_output(&mut self.output, &path, "qdf");
         self.picked = Some(path);
         self.status = Status::Idle;
     }
@@ -116,6 +121,11 @@ impl InspectView {
             selected,
             move |_, _, cx| {
                 entity.update(cx, |v, cx| {
+                    // Switching mode mid-run reset Running to Idle, letting a
+                    // second run start over (and clobber) the in-flight one.
+                    if matches!(v.status, Status::Running) {
+                        return;
+                    }
                     v.mode = mode;
                     v.status = Status::Idle;
                     cx.notify();
@@ -183,10 +193,29 @@ impl InspectView {
                     .flex()
                     .flex_col()
                     .gap_0p5();
-                for line in text.lines().take(MAX_LINES) {
-                    code_box = code_box.child(div().text_xs().text_color(rgb(Theme::text())).child(line.to_string()));
+                let total_lines = text.lines().count();
+                if text.trim().is_empty() {
+                    // An empty result (e.g. unknown object) must not read as
+                    // a blank panel: say there was no output to show.
+                    code_box = code_box.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(Theme::text_dim()))
+                            .child(i18n::tr(
+                                "No output returned for this query.",
+                                "لم يُرجع هذا الاستعلام أي مخرجات.",
+                            )),
+                    );
                 }
-                if text.lines().count() > MAX_LINES {
+                for line in text.lines().take(MAX_LINES) {
+                    code_box = code_box.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(Theme::text()))
+                            .child(crate::presentation::components::ui::display_line(line)),
+                    );
+                }
+                if total_lines > MAX_LINES {
                     code_box = code_box.child(
                         div()
                             .mt_1()
@@ -225,7 +254,7 @@ impl Render for InspectView {
         let browse_entity = cx.entity();
         let clear_entity = cx.entity();
         let out_entity = cx.entity();
-        let engine = self.engine.lock().unwrap().clone();
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let cancel_token = self.cancel.clone();
         let picked = self.picked.clone();
         let output = self.output.clone();
@@ -299,6 +328,7 @@ impl Render for InspectView {
                     "insp-in",
                     i18n::tr("PDF file", "ملف PDF"),
                     path,
+                    running,
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                             browse_entity.update(cx, |v, cx| {
@@ -310,6 +340,7 @@ impl Render for InspectView {
                     move |_, _, cx| {
                         clear_entity.update(cx, |v, cx| {
                             v.picked = None;
+                            v.output = None;
                             v.status = Status::Idle;
                             cx.notify();
                         });

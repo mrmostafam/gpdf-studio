@@ -5,10 +5,17 @@ protect, optimize, and inspect PDFs — powered by [QPDF](https://github.com/qpd
 Everything runs locally: no uploads, no cloud, no account. The original file
 is never modified; every tool writes a separate output file.
 
-**Requirements:** Windows 10/11 and QPDF ≥ 11.7. The installer
-(`gpdf-setup.exe`, built by `scripts/build-installer.ps1`) bundles QPDF next
-to the app; without it, GPDF finds QPDF via Settings → QPDF path → the
-folder next to the exe → `PATH` → `C:\Program Files\qpdf*`.
+**Requirements:** the release installers are self-contained — QPDF and
+Pdfium are bundled, nothing else to download:
+
+- **Windows 10/11:** `GPDF-Studio-Setup-<version>-win64.exe` (per-user setup
+  with shortcuts and Explorer "Open with" registration).
+- **Ubuntu:** `gpdf-studio_<version>_amd64.deb` (`sudo apt install ./file.deb`).
+- **Fedora:** `gpdf-studio-<version>-1.x86_64.rpm` (`sudo dnf install ./file.rpm`).
+
+For development builds without the bundled copy, GPDF finds QPDF ≥ 11.7 via
+Settings → QPDF path → the folder next to the exe → `PATH` →
+`C:\Program Files\qpdf*`.
 
 ## Tools (15)
 

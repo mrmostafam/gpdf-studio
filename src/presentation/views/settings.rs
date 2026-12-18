@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::{div, prelude::*, px, rgb, rgba, Context, FontWeight, MouseButton, Render, Window};
+use gpui_kit::{
+    div, prelude::*, px, rgb, rgba, App, Context, FontWeight, MouseButton, Render, Window,
+};
 
 use crate::application::{EngineHandle, PdfEngine};
 use crate::infrastructure::config::{load as load_settings, update_settings};
@@ -12,8 +14,9 @@ use crate::presentation::components::button::{
     button_with_icon, segmented_group, segmented_option, toggle_switch,
 };
 use crate::presentation::components::file_row::file_row;
-use crate::presentation::components::ui::{field_label, kv_row, rtl_row, section_card, status_error, status_success};
+use crate::presentation::components::ui::{field_label, kv_row, rtl_row, section_card};
 use crate::presentation::i18n;
+use crate::presentation::shell::toast;
 use crate::presentation::theme::{AccentPreset, Theme};
 
 /// Settings tool: QPDF executable, dark/light theme, accent preset, and shortcuts.
@@ -23,7 +26,6 @@ pub struct SettingsView {
     theme_mode: String,
     open_output: bool,
     reduce_motion: bool,
-    message: Option<(String, bool)>,
 }
 
 impl SettingsView {
@@ -35,7 +37,6 @@ impl SettingsView {
             theme_mode: saved.theme.unwrap_or_else(|| "dark".to_string()),
             open_output: saved.open_output_after,
             reduce_motion: saved.reduce_motion,
-            message: None,
         }
     }
 
@@ -58,56 +59,43 @@ impl SettingsView {
         })
     }
 
-    fn apply_accent(&mut self, preset: AccentPreset) {
-        Theme::set_accent_preset(preset);
-        match self.persist() {
-            Ok(()) => self.message = Some((i18n::tr("Preferences saved.", "تم حفظ التفضيلات."), true)),
-            Err(e) => {
-                self.message = Some((
-                    i18n::shape_if_ar(&format!(
-                        "{}: {e}",
-                        i18n::tr("Could not save settings", "تعذر حفظ الإعدادات")
-                    )),
-                    false,
-                ))
-            }
+    fn persist_error(e: std::io::Error) -> String {
+        i18n::shape_if_ar(&format!(
+            "{}: {e}",
+            i18n::tr("Could not save settings", "تعذر حفظ الإعدادات")
+        ))
+    }
+
+    /// Settings save on change at different scroll positions; a toast stays
+    /// visible where an inline banner at the bottom of the page would not.
+    fn toast_persisted(result: std::io::Result<()>, cx: &mut App) {
+        match result {
+            Ok(()) => toast(cx, i18n::tr("Preferences saved.", "تم حفظ التفضيلات."), true),
+            Err(e) => toast(cx, Self::persist_error(e), false),
         }
     }
 
-    fn apply_reduce_motion(&mut self, value: bool) {
+    fn apply_accent(&mut self, preset: AccentPreset, cx: &mut App) {
+        #[cfg(windows)]
+        if preset == AccentPreset::System {
+            Theme::set_system_accent(Theme::detect_system_accent());
+        }
+        Theme::set_accent_preset(preset);
+        Self::toast_persisted(self.persist(), cx);
+    }
+
+    fn apply_reduce_motion(&mut self, value: bool, cx: &mut App) {
         self.reduce_motion = value;
         Theme::set_reduce_motion(value);
-        match self.persist() {
-            Ok(()) => self.message = Some((i18n::tr("Preferences saved.", "تم حفظ التفضيلات."), true)),
-            Err(e) => {
-                self.message = Some((
-                    i18n::shape_if_ar(&format!(
-                        "{}: {e}",
-                        i18n::tr("Could not save settings", "تعذر حفظ الإعدادات")
-                    )),
-                    false,
-                ))
-            }
-        }
+        Self::toast_persisted(self.persist(), cx);
     }
 
-    fn apply_open_output(&mut self, value: bool) {
+    fn apply_open_output(&mut self, value: bool, cx: &mut App) {
         self.open_output = value;
-        match self.persist() {
-            Ok(()) => self.message = Some((i18n::tr("Preferences saved.", "تم حفظ التفضيلات."), true)),
-            Err(e) => {
-                self.message = Some((
-                    i18n::shape_if_ar(&format!(
-                        "{}: {e}",
-                        i18n::tr("Could not save settings", "تعذر حفظ الإعدادات")
-                    )),
-                    false,
-                ))
-            }
-        }
+        Self::toast_persisted(self.persist(), cx);
     }
 
-    fn apply_theme_mode(&mut self, mode: &str) {
+    fn apply_theme_mode(&mut self, mode: &str, cx: &mut App) {
         self.theme_mode = mode.to_string();
         let dark = match mode {
             "light" => false,
@@ -115,51 +103,32 @@ impl SettingsView {
             _ => true,
         };
         Theme::set_dark(dark);
-        match self.persist() {
-            Ok(()) => self.message = Some((i18n::tr("Preferences saved.", "تم حفظ التفضيلات."), true)),
-            Err(e) => {
-                self.message = Some((
-                    i18n::shape_if_ar(&format!(
-                        "{}: {e}",
-                        i18n::tr("Could not save settings", "تعذر حفظ الإعدادات")
-                    )),
-                    false,
-                ))
-            }
-        }
+        Self::toast_persisted(self.persist(), cx);
     }
 
-    fn apply(&mut self, chosen: Option<PathBuf>) {
+    fn apply(&mut self, chosen: Option<PathBuf>, cx: &mut App) {
         self.chosen = chosen.clone();
         if let Err(e) = self.persist() {
-            self.message = Some((
-                i18n::shape_if_ar(&format!(
-                    "{}: {e}",
-                    i18n::tr("Could not save settings", "تعذر حفظ الإعدادات")
-                )),
-                false,
-            ));
+            toast(cx, Self::persist_error(e), false);
             return;
         }
         let engine = QpdfEngine::new(chosen.as_deref(), Arc::new(StdRunner))
             .ok()
             .map(|e| Arc::new(e) as Arc<dyn PdfEngine>);
         let ok = engine.is_some();
-        *self.handle.lock().unwrap() = engine;
-        self.message = Some(if ok {
-            (
-                i18n::tr("Saved — QPDF engine updated.", "تم الحفظ — تم تحديث محرك QPDF."),
-                true,
-            )
-        } else {
-            (
+        *self.handle.lock().unwrap_or_else(|e| e.into_inner()) = engine;
+        toast(
+            cx,
+            if ok {
+                i18n::tr("Saved — QPDF engine updated.", "تم الحفظ — تم تحديث محرك QPDF.")
+            } else {
                 i18n::tr(
                     "Saved, but QPDF could not be started from that path. Check the path or reset to auto-detect.",
                     "تم الحفظ، لكن تعذر تشغيل QPDF من هذا المسار. تحقق منه أو أعد الضبط للكشف التلقائي.",
-                ),
-                false,
-            )
-        });
+                )
+            },
+            ok,
+        );
     }
 
     fn preset_label(preset: AccentPreset) -> String {
@@ -179,7 +148,7 @@ impl Render for SettingsView {
         let entity = cx.entity();
         let browse_entity = cx.entity();
         let status = {
-            let guard = self.handle.lock().unwrap();
+            let guard = self.handle.lock().unwrap_or_else(|e| e.into_inner());
             guard
                 .as_ref()
                 .map(|e| (e.executable().to_path_buf(), e.version()))
@@ -206,12 +175,12 @@ impl Render for SettingsView {
                     .rounded_md()
                     .bg(rgba(Theme::error_tint()))
                     .border_1()
-                    .border_color(rgba(Theme::with_alpha(Theme::error(), 0x66)))
+                    .border_color(rgba(Theme::with_alpha(Theme::error(), 0x33)))
                     .text_sm()
                     .text_color(rgb(Theme::error()))
                     .child(i18n::tr(
-                        "QPDF was not found. Install it (Windows: winget install qpdf; Linux: apt install qpdf) or choose its executable below.",
-                        "لم يتم العثور على QPDF. قم بتثبيته (Windows: winget install qpdf؛ Linux: apt install qpdf) أو اختر ملفه التنفيذي أدناه.",
+                        "QPDF was not found. Install it (Windows: winget install qpdf) or choose its executable below.",
+                        "لم يتم العثور على QPDF. قم بتثبيته (Windows: winget install qpdf) أو اختر ملفه التنفيذي أدناه.",
                     )),
             ),
         };
@@ -259,7 +228,7 @@ impl Render for SettingsView {
                     .hover(|s| s.bg(rgb(Theme::hover_bg())))
                     .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                         e.update(cx, |v, cx| {
-                            v.apply_accent(preset);
+                            v.apply_accent(preset, cx);
                             cx.notify();
                         });
                     })
@@ -291,7 +260,7 @@ impl Render for SettingsView {
                                 let entity = entity.clone();
                                 move |_, _, cx| {
                                     entity.update(cx, |v, cx| {
-                                        v.apply_theme_mode("dark");
+                                        v.apply_theme_mode("dark", cx);
                                         cx.notify();
                                     })
                                 }
@@ -300,7 +269,7 @@ impl Render for SettingsView {
                                 let entity = entity.clone();
                                 move |_, _, cx| {
                                     entity.update(cx, |v, cx| {
-                                        v.apply_theme_mode("light");
+                                        v.apply_theme_mode("light", cx);
                                         cx.notify();
                                     })
                                 }
@@ -309,7 +278,7 @@ impl Render for SettingsView {
                                 let entity = entity.clone();
                                 move |_, _, cx| {
                                     entity.update(cx, |v, cx| {
-                                        v.apply_theme_mode("system");
+                                        v.apply_theme_mode("system", cx);
                                         cx.notify();
                                     })
                                 }
@@ -360,7 +329,7 @@ impl Render for SettingsView {
                             move |_, _, cx| {
                                 let chosen = entity.read(cx).chosen.clone();
                                 entity.update(cx, |v, cx| {
-                                    v.apply(chosen);
+                                    v.apply(chosen, cx);
                                     cx.notify();
                                 });
                             }
@@ -375,7 +344,7 @@ impl Render for SettingsView {
                             let entity = entity.clone();
                             move |_, _, cx| {
                                 entity.update(cx, |v, cx| {
-                                    v.apply(None);
+                                    v.apply(None, cx);
                                     cx.notify();
                                 });
                             }
@@ -400,7 +369,7 @@ impl Render for SettingsView {
                     move |_, _, cx| {
                         entity.update(cx, |v, cx| {
                             let next = !v.open_output;
-                            v.apply_open_output(next);
+                            v.apply_open_output(next, cx);
                             cx.notify();
                         })
                     }
@@ -415,30 +384,23 @@ impl Render for SettingsView {
                     move |_, _, cx| {
                         entity.update(cx, |v, cx| {
                             let next = !v.reduce_motion;
-                            v.apply_reduce_motion(next);
+                            v.apply_reduce_motion(next, cx);
                             cx.notify();
                         })
                     }
                 },
             ));
 
-        let mut root = div()
+        // Keep the engine status and its executable path adjacent so a missing
+        // engine's recovery path sits right under the warning.
+        div()
             .flex()
             .flex_col()
             .gap_4()
             .child(status_panel)
+            .child(path_card)
             .child(appearance_card)
             .child(behavior_card)
-            .child(path_card)
-            .child(shortcuts_card);
-
-        if let Some((msg, ok)) = &self.message {
-            root = root.child(if *ok {
-                status_success("settings", msg.clone(), None, None)
-            } else {
-                status_error("settings", msg.clone(), None, false, None)
-            });
-        }
-        root
+            .child(shortcuts_card)
     }
 }

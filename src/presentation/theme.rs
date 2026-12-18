@@ -56,7 +56,7 @@ impl AccentPreset {
             Self::Emerald => 0x10b981,
             Self::Amber => 0xf59e0b,
             Self::Rose => 0xf43f5e,
-            Self::System => ACCENT_OVERRIDE.read().unwrap().unwrap_or(0x7c5cff),
+            Self::System => ACCENT_OVERRIDE.read().unwrap_or_else(|e| e.into_inner()).unwrap_or(0x7c5cff),
         }
     }
 }
@@ -94,6 +94,28 @@ mod tests {
             ] {
                 assert!(cr(fg, bg) >= 4.5, "{what} dark={dark}: {:.2}", cr(fg, bg));
             }
+            // Status banners render status text on the status tint over the
+            // canvas (workspace) — that composite is the real surface, so it
+            // must clear AA too, not just the bare panel.
+            fn blend(tint_rgba: u32, bg: u32) -> u32 {
+                let a = (tint_rgba & 0xff) as f64 / 255.0;
+                let fg = tint_rgba >> 8;
+                let ch = |s: u32| -> u32 {
+                    (((fg >> s) & 0xff) as f64 * a + ((bg >> s) & 0xff) as f64 * (1.0 - a)).round() as u32
+                };
+                (ch(16) << 16) | (ch(8) << 8) | ch(0)
+            }
+            for (what, fg, tint) in [
+                ("success", Theme::success(), Theme::success_tint()),
+                ("warning", Theme::warning(), Theme::warning_tint()),
+                ("error", Theme::error(), Theme::error_tint()),
+                ("info", Theme::info(), Theme::info_tint()),
+            ] {
+                for (surface, bg) in [("canvas", Theme::bg()), ("panel", Theme::panel_bg())] {
+                    let r = cr(fg, blend(tint, bg));
+                    assert!(r >= 4.5, "{what}-on-own-tint/{surface} dark={dark}: {r:.2}");
+                }
+            }
             for preset in [AccentPreset::Violet, AccentPreset::Blue, AccentPreset::Emerald, AccentPreset::Amber, AccentPreset::Rose] {
                 Theme::set_accent_preset(preset);
                 let r = cr(Theme::on_accent(), Theme::accent());
@@ -119,19 +141,19 @@ pub struct Theme;
 
 impl Theme {
     pub fn set_dark(dark: bool) {
-        *DARK.write().unwrap() = dark;
+        *DARK.write().unwrap_or_else(|e| e.into_inner()) = dark;
     }
 
     pub fn set_reduce_motion(reduce: bool) {
-        *REDUCE_MOTION.write().unwrap() = reduce;
+        *REDUCE_MOTION.write().unwrap_or_else(|e| e.into_inner()) = reduce;
     }
 
     pub fn reduce_motion() -> bool {
-        *REDUCE_MOTION.read().unwrap()
+        *REDUCE_MOTION.read().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn is_dark() -> bool {
-        *DARK.read().unwrap()
+        *DARK.read().unwrap_or_else(|e| e.into_inner())
     }
 
     fn pick(dark: u32, light: u32) -> u32 {
@@ -179,11 +201,11 @@ impl Theme {
     }
 
     pub fn set_accent_preset(preset: AccentPreset) {
-        *ACCENT_PRESET.write().unwrap() = preset;
+        *ACCENT_PRESET.write().unwrap_or_else(|e| e.into_inner()) = preset;
     }
 
     pub fn accent_preset() -> AccentPreset {
-        *ACCENT_PRESET.read().unwrap()
+        *ACCENT_PRESET.read().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn set_follow_system_accent(follow: bool) {
@@ -196,7 +218,7 @@ impl Theme {
 
     /// Override the accent (e.g. from the Windows system accent color).
     pub fn set_system_accent(color: Option<u32>) {
-        *ACCENT_OVERRIDE.write().unwrap() = color;
+        *ACCENT_OVERRIDE.write().unwrap_or_else(|e| e.into_inner()) = color;
     }
 
     /// Read the Windows accent color from the registry (best-effort).
@@ -287,9 +309,9 @@ impl Theme {
     pub fn accent_hover() -> u32 {
         let base = Self::accent();
         if Self::is_dark() {
-            Self::shift(base, 22)
+            Self::shift(base, 14)
         } else {
-            Self::shift(base, -18)
+            Self::shift(base, -12)
         }
     }
 
@@ -306,42 +328,45 @@ impl Theme {
         (color << 8) | (alpha as u32)
     }
 
-    /// Accent color at ~18% alpha for selected tiles and icon badges.
+    /// Accent color at ~12% alpha for selected tiles and icon badges.
     pub fn accent_tint() -> u32 {
-        Self::with_alpha(Self::accent(), 0x2e)
+        Self::with_alpha(Self::accent(), 0x1f)
     }
 
-    /// Accent color at ~8% alpha for subtle large-area tints (drop zones).
+    /// Accent color at ~5% alpha for subtle large-area tints (drop zones).
     pub fn accent_tint_soft() -> u32 {
-        Self::with_alpha(Self::accent(), 0x14)
+        Self::with_alpha(Self::accent(), 0x0d)
     }
 
     pub fn success() -> u32 {
-        // Light values darkened for WCAG AA text contrast on white/panel
-        // (see contrast test); dark values already pass.
-        Self::pick(0x30c46c, 0x12805c)
+        // Light values darkened for WCAG AA text contrast on the panel
+        // AND on their own tint banners over the canvas (see contrast
+        // test); dark values already pass.
+        Self::pick(0x30c46c, 0x0c6b4b)
     }
     pub fn warning() -> u32 {
-        Self::pick(0xf5b83d, 0xb45309)
+        Self::pick(0xf5b83d, 0xa34907)
     }
     pub fn error() -> u32 {
-        Self::pick(0xf05258, 0xd93036)
+        Self::pick(0xf05258, 0xbe2129)
     }
     pub fn info() -> u32 {
         Self::pick(0x38bdf8, 0x0369a1)
     }
 
     pub fn success_tint() -> u32 {
-        Self::with_alpha(Self::success(), Self::pick_alpha(0x1f, 0x18))
+        Self::with_alpha(Self::success(), Self::pick_alpha(0x17, 0x12))
     }
     pub fn warning_tint() -> u32 {
-        Self::with_alpha(Self::warning(), Self::pick_alpha(0x22, 0x1a))
+        Self::with_alpha(Self::warning(), Self::pick_alpha(0x19, 0x14))
     }
     pub fn error_tint() -> u32 {
-        Self::with_alpha(Self::error(), Self::pick_alpha(0x20, 0x18))
+        // Dark alpha capped so error text on its own tint over the panel
+        // stays >=4.5:1 (bare dark error/panel is only ~4.9).
+        Self::with_alpha(Self::error(), Self::pick_alpha(0x12, 0x12))
     }
     pub fn info_tint() -> u32 {
-        Self::with_alpha(Self::info(), Self::pick_alpha(0x1e, 0x16))
+        Self::with_alpha(Self::info(), Self::pick_alpha(0x15, 0x11))
     }
 
     fn pick_alpha(dark: u8, light: u8) -> u8 {
@@ -359,6 +384,12 @@ impl Theme {
         // (see contrast test below); keep dimmer than text_muted.
         Self::pick(0x8b92a8, 0x626a7f)
     }
+
+    /// Modal scrim over the workspace (black at ~45% alpha) — see DESIGN.md Elevation.
+    pub const SCRIM: u32 = 0x00000073;
+
+    /// Fully transparent fill/border (unselected segmented option, nav item).
+    pub const TRANSPARENT: u32 = 0x00000000;
 
     /// Standard field widths: short numeric, standard (passwords/ranges), wide (names/paths).
     pub const FIELD_SHORT: f32 = 180.0;
@@ -391,7 +422,8 @@ impl Theme {
         }
     }
 
-    /// Standard bordered content card used across tool views.
+    /// Standard bordered content card used across tool views. Flat: tone
+    /// and the 1px border carry structure (see DESIGN.md Tonal-First Rule).
     pub fn panel() -> gpui_kit::Div {
         div()
             .p_5()
@@ -399,6 +431,5 @@ impl Theme {
             .bg(rgb(Self::panel_bg()))
             .border_1()
             .border_color(rgb(Self::border()))
-            .shadow_sm()
     }
 }

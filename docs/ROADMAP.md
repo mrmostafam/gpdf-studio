@@ -42,9 +42,11 @@
   - Drag-and-drop: OS file drops wired via GPUI `ExternalPaths` (Merge appends all
     PDFs; single-file tools take the first PDF). Internal list drag-reorder done
     (`on_drag::<usize>` + preview view + `on_drop` on rows; Up/Down retained).
-  - Arabic/RTL: `Lang` + `tr(en, ar)` infrastructure, Tool titles/descriptions and
-    Settings fully localized, shell mirrors (sidebar right) in Arabic. Tool-internal
-    strings still English (wrap with `tr()` incrementally).
+  - Arabic/RTL: `Lang` + `tr(en, ar)` infrastructure, Tool titles/descriptions,
+    Settings and tool-view strings localized via `tr()`, shell mirrors
+    (sidebar right) in Arabic. The Arabic UI is disabled in the shell
+    (forced English) by user request until further notice; the i18n/RTL
+    infrastructure remains dormant in the tree for re-enabling.
   - Light theme: `Theme` token fns switch dark/light live from Settings
     (persisted `theme`/`lang` in settings.json).
   - Deferred: screenshot/accessibility audit, full string localization.
@@ -59,13 +61,22 @@
     Render & Extract tool via Pdfium (PNG/text/images/watermark) ✅,
     visual page-picker with thumbnails (Organize/Extract) ✅, Ctrl+K
     palette keyboard navigation ✅. Arabic UI infrastructure (i18n/RTL
-    shaping) exists but is currently disabled in the shell (forced
-    English) pending a rework.
+    shaping) exists but is disabled in the shell (forced English) by
+    user request until further notice.
   - Later still: visual page-picker extended to Rotate ✅, page-preview
     toggle (auto-off over 50 pages) ✅, reduce-motion setting ✅, Tab/Shift+Tab
     field navigation ✅, shell split (overlays/toasts modules) ✅,
     event-driven toasts (no more 300ms polling) ✅, shared RunState status
     panels for simple tools ✅.
+  - 2026-12 audit fixes ✅: Change… replaces (not appends) the input and
+    Clear drops the stale output; Pdfium dev fallback is debug-only and
+    absolute; Render/Extract refuse overwrites and Watermark honors Cancel;
+    encrypted range probes pass the password; a cancel during a probe is
+    not swallowed by the follow-up run; Split rejects multi-`%d` templates
+    and guards overwrites without a page count; installer uninstall uses a
+    unique script, stops the app, and `--quiet` honors `--no-desktop` /
+    `--no-start-menu` / `--no-pdf-assoc`; thumbnail cache pruned after 7
+    days; portable zip copies an explicit QPDF DLL list.
   - Still deferred: OCR (explicitly postponed by request; needs a bundled
     Tesseract sidecar), full screen-reader accessibility (GPUI limits;
     keyboard flows + tooltips covered).

@@ -28,7 +28,10 @@ pub fn overlay_pdf(
 ) -> AppResult<OverlayReport> {
     let pw = crate::application::engine::password_arg(password);
     if let Some(r) = &from {
-        let n = super::get_info(engine, overlay_file).ok().and_then(|i| i.page_count);
+        // Same password file unlocks the overlay too when it shares the
+        // main file's password; with a different one the probe reports an
+        // unknown count and QPDF surfaces the real error.
+        let n = super::get_info_with_password(engine, overlay_file, pw.as_deref()).ok().and_then(|i| i.page_count);
         r.validate(n)?;
     }
     if let Some(r) = &to {

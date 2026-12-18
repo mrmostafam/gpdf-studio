@@ -111,14 +111,14 @@ fn parse_segment(s: &str) -> AppResult<Segment> {
         None => (false, s),
     };
     if s.is_empty() {
-        return Err(AppError::InvalidPageRange("empty page selection".into()));
+        return Err(AppError::InvalidPageRange("there's an empty entry — check for a doubled or trailing comma".into()));
     }
     let seg = if s == "z" {
         Segment::Last
     } else if let Some((a, b)) = s.split_once('-') {
         parse_range(a.trim(), b.trim(), s)?
     } else {
-        parse_atom(s).ok_or_else(|| AppError::InvalidPageRange(s.into()))?
+        parse_atom(s).ok_or_else(|| AppError::InvalidPageRange(format!("“{s}” is not a page number")))?
     };
     Ok(if exclude { Segment::Exclude(Box::new(seg)) } else { seg })
 }
@@ -132,7 +132,7 @@ fn parse_atom(s: &str) -> Option<Segment> {
 }
 
 fn parse_range(a: &str, b: &str, whole: &str) -> AppResult<Segment> {
-    let err = || AppError::InvalidPageRange(whole.into());
+    let err = || AppError::InvalidPageRange(format!("“{whole}” is not a valid range"));
     let a_end = b == "z";
     let (na, a_from_end) = if let Some(r) = a.strip_prefix('r') {
         (r.parse::<u32>().map_err(|_| err())?, true)
@@ -156,7 +156,7 @@ fn parse_range(a: &str, b: &str, whole: &str) -> AppResult<Segment> {
     match (a_from_end, b_from_end) {
         (true, true) => Ok(Segment::RangeFromEnd(na, nb)),
         (false, false) => Ok(Segment::Range(na, nb)),
-        _ => Err(AppError::InvalidPageRange(whole.into())),
+        _ => Err(AppError::InvalidPageRange(format!("“{whole}” mixes pages from the start and end — use either plain numbers or r-numbers, not both"))),
     }
 }
 
@@ -179,24 +179,23 @@ fn expand_segment(seg: &Segment, total: u32) -> Vec<u32> {
             }
         }
         Segment::FromEnd(n) => {
-            let p = total.wrapping_add(1).wrapping_sub(*n);
-            if in_range(p) { vec![p] } else { Vec::new() }
+            if *n >= 1 && *n <= total { vec![total + 1 - *n] } else { Vec::new() }
         }
         Segment::RangeFromEnd(a, b) => {
+            // Intersect the (possibly far out-of-range) span with 1..=total
+            // BEFORE iterating: r4294967295-r1 against a 10-page PDF must
+            // yield 1..=10, not billions of skipped out-of-range steps.
             let start = total as i64 + 1 - *a as i64;
             let end = total as i64 + 1 - *b as i64;
-            let mut out = Vec::new();
-            let mut cur = start;
-            loop {
-                if (1..=total as i64).contains(&cur) {
-                    out.push(cur as u32);
-                }
-                if cur == end {
-                    break;
-                }
-                cur += if end > start { 1 } else { -1 };
+            let lo = start.min(end).max(1);
+            let hi = start.max(end).min(total as i64);
+            if lo > hi {
+                Vec::new()
+            } else if end >= start {
+                (lo..=hi).map(|p| p as u32).collect()
+            } else {
+                (lo..=hi).rev().map(|p| p as u32).collect()
             }
-            out
         }
         Segment::Last => vec![total],
         Segment::Exclude(inner) => expand_segment(inner, total),
@@ -204,7 +203,16 @@ fn expand_segment(seg: &Segment, total: u32) -> Vec<u32> {
 }
 
 fn validate_segment(seg: &Segment, n: u32) -> AppResult<()> {
-    let bad = |s: &Segment| AppError::InvalidPageRange(format!("{s:?} out of range 1-{n}"));
+    // User-facing (via `user_message`): name the selection as typed, never
+    // the internal `Debug` form, and say how many pages the PDF actually has.
+    let bad = |s: &Segment| {
+        AppError::InvalidPageRange(format!(
+            "“{}” is out of range — this PDF has {} page{}",
+            render(s),
+            n,
+            if n == 1 { "" } else { "s" }
+        ))
+    };
     match seg {
         Segment::Single(p) if *p > n => Err(bad(seg)),
         Segment::Range(a, b) if *a > n || (*b != u32::MAX && *b > n) => Err(bad(seg)),
@@ -269,6 +277,20 @@ mod tests {
     }
 
     #[test]
+    fn expand_huge_from_end_ranges_terminate_and_clamp() {
+        // Regression: unclamped endpoints made r4294967295-r1 iterate
+        // billions of out-of-range steps (UI freeze on a typo/paste).
+        assert_eq!(
+            PageRange::parse("r4294967295-r1").unwrap().expand(10),
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        );
+        assert_eq!(PageRange::parse("r1-r4294967295").unwrap().expand(3), vec![3, 2, 1]);
+        assert_eq!(PageRange::parse("r999-r1000").unwrap().expand(10), Vec::<u32>::new());
+        assert_eq!(PageRange::parse("r5-r999").unwrap().expand(10), vec![6, 5, 4, 3, 2, 1]);
+        assert_eq!(PageRange::parse("r4294967295").unwrap().expand(10), Vec::<u32>::new());
+    }
+
+    #[test]
     fn render_pages_compacts_consecutive_runs() {
         assert_eq!(PageRange::render_pages(&[]), "");
         assert_eq!(PageRange::render_pages(&[5]), "5");
@@ -277,6 +299,14 @@ mod tests {
         assert_eq!(PageRange::render_pages(&[7, 6, 5]), "7,6,5");
         assert_eq!(PageRange::render_pages(&[1, 1, 2]), "1,1-2");
         assert_eq!(PageRange::render_pages(&[1, 3, 5, 6, 7, 9]), "1,3,5-7,9");
+    }
+
+    #[test]
+    fn out_of_range_message_names_the_selection_as_typed() {
+        let msg = PageRange::parse("99").unwrap().validate(Some(10)).unwrap_err().user_message();
+        assert!(msg.contains("“99”"), "selection as typed: {msg}");
+        assert!(msg.contains("10 pages"), "page count: {msg}");
+        assert!(!msg.contains("Single"), "no internal Debug leak: {msg}");
     }
 
     #[test]

@@ -6,6 +6,7 @@ use gpui_kit::{div, prelude::*, px, rgb, rgba, Context, Entity, FontWeight, Mous
 use super::{ClosePalette, FocusNext, FocusPrev, PaletteDown, PaletteEnter, PaletteUp, TogglePalette};
 use super::ShellView;
 use crate::presentation::components::drop::drop_targets;
+use crate::presentation::components::ui::icon_tile;
 use crate::presentation::i18n;
 use crate::presentation::sidebar::tool_icon;
 use crate::presentation::state::Tool;
@@ -123,18 +124,7 @@ impl ShellView {
         } else {
             item.flex_row()
         };
-        item.child(
-            div()
-                .w(px(26.0))
-                .h(px(26.0))
-                .rounded_md()
-                .bg(rgba(Theme::with_alpha(accent, 0x24)))
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_none()
-                .child(tool_icon(tool).size(px(14.0)).text_color(rgb(accent))),
-        )
+        item.child(icon_tile(tool_icon(tool), accent, 26.0, 14.0, false))
         .child(
             div()
                 .flex_1()
@@ -185,10 +175,10 @@ impl ShellView {
         div()
             .absolute()
             .inset_0()
-            .bg(rgba(0x00000073))
+            .bg(rgba(Theme::SCRIM))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_mouse_up(MouseButton::Left, {
                 let e = entity.clone();
                 move |_, _, cx| {
@@ -222,7 +212,7 @@ impl ShellView {
                             .border_color(rgb(Theme::border_strong()))
                             .shadow_lg()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                            .on_scroll(|_, _, cx| cx.stop_propagation())
                             .child(self.palette_input.clone())
                             .child(
                                 div()
@@ -241,8 +231,8 @@ impl ShellView {
                                                 .text_sm()
                                                 .text_color(rgb(Theme::text_muted()))
                                                 .child(i18n::tr(
-                                                    "No matching tools found",
-                                                    "لم يتم العثور على أدوات مطابقة",
+                                                    "No matching tools found. Try a different search, e.g. “merge”.",
+                                                    "لم يتم العثور على أدوات مطابقة. جرّب بحثًا مختلفًا، مثل «دمج».",
                                                 )),
                                         )
                                     })
@@ -266,7 +256,13 @@ impl ShellView {
             ),
             _ => (0, String::new()),
         };
-        let subtitle = i18n::shape_if_ar(&format!("{n} file(s) — {first_name}"));
+        let subtitle = if i18n::is_ar() {
+            i18n::shape_if_ar(&format!("{n} ملف — {first_name}"))
+        } else if n == 1 {
+            format!("1 file dropped — {first_name}")
+        } else {
+            format!("{n} files dropped — {first_name}")
+        };
         let mut list: Vec<gpui_kit::Stateful<gpui_kit::Div>> = Vec::new();
         for section in ["EDIT & ORGANIZE", "PROTECT & OPTIMIZE", "INSPECT"] {
             list.push(
@@ -291,10 +287,10 @@ impl ShellView {
         div()
             .absolute()
             .inset_0()
-            .bg(rgba(0x00000073))
+            .bg(rgba(Theme::SCRIM))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                 entity.update(cx, |v, cx| {
                     v.pending_drop = None;
@@ -325,7 +321,7 @@ impl ShellView {
                             .border_color(rgb(Theme::border_strong()))
                             .shadow_lg()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                            .on_scroll(|_, _, cx| cx.stop_propagation())
                             .child(
                                 div()
                                     .px_3()
@@ -339,10 +335,17 @@ impl ShellView {
                                             .text_base()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(Theme::text()))
-                                            .child(i18n::tr(
-                                                "Choose a tool for the dropped file",
-                                                "اختر أداة لفتح الملف المُسقَط",
-                                            )),
+                                            .child(if n == 1 {
+                                                i18n::tr(
+                                                    "Choose a tool for the dropped file",
+                                                    "اختر أداة لفتح الملف المُسقَط",
+                                                )
+                                            } else {
+                                                i18n::tr(
+                                                    "Choose a tool for the dropped files",
+                                                    "اختر أداة لفتح الملفات المُسقَطة",
+                                                )
+                                            }),
                                     )
                                     .child(
                                         div()

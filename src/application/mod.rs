@@ -18,10 +18,9 @@ pub mod validate;
 
 pub use attachments::{
     add_attachment, copy_attachments, extract_attachment, list_attachments, AttachmentEntry,
-    AttachmentReport,
 };
-pub use inspect::{qdf_export, run_inspect, QdfReport};
-pub use copy_encryption::{copy_encryption, CopyEncryptionReport};
+pub use inspect::{qdf_export, run_inspect};
+pub use copy_encryption::copy_encryption;
 pub use decrypt::{decrypt_pdf, DecryptReport};
 pub use extract::{extract_pages, ExtractReport};
 pub use overlay::{overlay_pdf, OverlayReport};

@@ -3,7 +3,7 @@
 use crate::application::PdfEngine;
 use crate::domain::error::{AppError, AppResult};
 use crate::domain::operation::Operation;
-use crate::infrastructure::qpdf::parse::{self, AttachmentInfo};
+use crate::infrastructure::qpdf::parse;
 
 pub use parse::AttachmentInfo as AttachmentEntry;
 

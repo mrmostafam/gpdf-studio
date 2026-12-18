@@ -5,10 +5,11 @@ use crate::domain::info::PdfInfo;
 use crate::domain::operation::Operation;
 use crate::infrastructure::qpdf::parse;
 
-/// Gather `PdfInfo` for `path` (no password supplied).
 /// Page count only (single `--json` run, no `--check`) for range previews.
-pub fn get_page_count(engine: &dyn crate::application::PdfEngine, path: &Path) -> AppResult<Option<u32>> {
-    let op = Operation::Info { input: path.to_path_buf(), password: None };
+/// `password` unlocks encrypted inputs; without it they report `None`.
+pub fn get_page_count(engine: &dyn crate::application::PdfEngine, path: &Path, password: Option<&str>) -> AppResult<Option<u32>> {
+    let pw = password.filter(|p| !p.is_empty()).map(str::to_string);
+    let op = Operation::Info { input: path.to_path_buf(), password: pw };
     let out = engine.run(&op)?;
     Ok(parse::page_count(&out.stdout))
 }

@@ -3,7 +3,7 @@ use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::{div, prelude::*, px, rgb, rgba, ClipboardItem, Context, FontWeight, Render, Task, Window};
+use gpui_kit::{div, prelude::*, rgb, rgba, ClipboardItem, Context, FontWeight, Render, Task, Window};
 
 use crate::application::{validate, EngineHandle};
 use crate::domain::error::AppError;
@@ -13,7 +13,7 @@ use crate::presentation::components::drop_zone::drop_zone;
 use crate::presentation::components::file_row::picked_file_card;
 use crate::presentation::components::text_input::TextInput;
 use crate::presentation::components::ui::{
-    field_label, rtl_row, status_error, status_idle, text_field,
+    field_label, rtl_row, status_badge, status_error, status_idle, text_field,
 };
 use crate::presentation::i18n;
 use crate::presentation::theme::Theme;
@@ -59,6 +59,10 @@ impl ValidateView {
     }
 
     pub fn set_picked(&mut self, path: PathBuf) {
+        // Mid-run drops/picks must not swap files under the in-flight operation.
+        if matches!(self.status, Status::Running) {
+            return;
+        }
         crate::presentation::components::ui::record_recent(&path);
         self.picked = Some(path);
         self.status = Status::Idle;
@@ -97,7 +101,7 @@ impl ValidateView {
                     .rounded_lg()
                     .bg(rgba(bg))
                     .border_1()
-                    .border_color(rgba(Theme::with_alpha(color, 0x66)))
+                    .border_color(rgba(Theme::with_alpha(color, 0x33)))
                     .flex()
                     .flex_col()
                     .gap_2p5()
@@ -105,17 +109,13 @@ impl ValidateView {
                         rtl_row()
                             .items_center()
                             .gap_3()
-                            .child(
-                                div()
-                                    .w(px(28.0))
-                                    .h(px(28.0))
-                                    .rounded_full()
-                                    .bg(rgba(Theme::with_alpha(color, 0x2c)))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(Icon::new(icon).size(px(16.0)).text_color(rgb(color))),
-                            )
+                            .child(status_badge(
+                                icon,
+                                16.0,
+                                28.0,
+                                Theme::with_alpha(color, 0x2c),
+                                color,
+                            ))
                             .child(
                                 div()
                                     .flex_1()
@@ -152,7 +152,12 @@ impl ValidateView {
                         .flex_col()
                         .gap_1();
                     for line in report.messages.iter().take(MAX_LINES) {
-                        log = log.child(div().text_xs().text_color(rgb(Theme::text_muted())).child(line.clone()));
+                        log = log.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(Theme::text_muted()))
+                                .child(crate::presentation::components::ui::display_line(line)),
+                        );
                     }
                     if report.messages.len() > MAX_LINES {
                         log = log.child(
@@ -198,7 +203,7 @@ impl Render for ValidateView {
         let entity = cx.entity();
         let browse_entity = cx.entity();
         let clear_entity = cx.entity();
-        let engine = self.engine.lock().unwrap().clone();
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let picked = self.picked.clone();
         let password_input = self.password_input.clone();
         let cancel_token = self.cancel.clone();
@@ -231,6 +236,7 @@ impl Render for ValidateView {
                     "val-in",
                     i18n::tr("PDF file", "ملف PDF"),
                     path,
+                    running,
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                             browse_entity.update(cx, |v, cx| {
@@ -290,7 +296,7 @@ impl Render for ValidateView {
                             });
                             return;
                         };
-                        let pw_text = password_input.read(cx).content().trim().to_string();
+                        let pw_text = password_input.read(cx).content().to_string();
                         let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         cancel_token.store(false, Ordering::Relaxed);
                         let scoped = crate::application::ScopedEngine::new(engine.clone(), cancel_token.clone());

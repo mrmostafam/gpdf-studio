@@ -22,7 +22,7 @@ pub fn drop_zone(
         .rounded_xl()
         .border_1()
         .border_dashed()
-        .border_color(rgba(Theme::with_alpha(Theme::accent(), 0x99)))
+        .border_color(rgba(Theme::with_alpha(Theme::accent(), 0x73)))
         .bg(rgba(Theme::accent_tint_soft()))
         .flex()
         .flex_col()
@@ -32,7 +32,7 @@ pub fn drop_zone(
         .cursor_pointer()
         .hover(|s| {
             s.bg(rgba(Theme::accent_tint()))
-                .border_color(rgb(Theme::accent()))
+                .border_color(rgba(Theme::with_alpha(Theme::accent(), 0xa6)))
         })
         // on_click (not on_mouse_up): external drops synthesize a MouseUp with no
         // preceding MouseDown inside the app, which must not open the picker.
@@ -65,5 +65,14 @@ pub fn drop_zone(
                 .text_xs()
                 .text_color(rgb(Theme::text_muted()))
                 .child(sublabel),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(Theme::text_dim()))
+                .child(crate::presentation::i18n::tr(
+                    "Your original is never modified — the result is saved as a new file.",
+                    "لا يتغيّر ملفك الأصلي أبدًا — تُحفظ النتيجة في ملف جديد.",
+                )),
         )
 }

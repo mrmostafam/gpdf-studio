@@ -14,6 +14,46 @@ actions!(
     [Backspace, Delete, Left, Right, Home, End, Paste, SelectAll, Copy, Cut]
 );
 
+/// Max bytes accepted through typing/paste/IME (`set_content` prefills from
+/// files are exempt). Bounds shaping cost for hostile clipboard content.
+const MAX_TYPED_BYTES: usize = 100_000;
+
+/// Snap a byte offset down to a char boundary (never past `s.len()`).
+fn snap_boundary(s: &str, offset: usize) -> usize {
+    let mut offset = offset.min(s.len());
+    while !s.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    offset
+}
+
+/// Longest prefix of `text` fitting `room` bytes without splitting a char.
+fn fit_insert<'a>(text: &'a str, room: usize) -> &'a str {
+    if text.len() <= room {
+        return text;
+    }
+    &text[..snap_boundary(text, room)]
+}
+
+/// Horizontal scroll offset (px) keeping the cursor visible in a single-line
+/// field: unchanged while the cursor is visible, follows it otherwise, and
+/// 0 when the whole line fits the view.
+fn follow_scroll(prev: f32, view_w: f32, cursor_x: f32, line_w: f32) -> f32 {
+    if view_w <= 0.0 || line_w <= view_w {
+        return 0.0;
+    }
+    let max = line_w - view_w;
+    let prev = prev.clamp(0.0, max);
+    let scrolled = if cursor_x < prev {
+        cursor_x
+    } else if cursor_x > prev + view_w {
+        cursor_x - view_w
+    } else {
+        prev
+    };
+    scrolled.clamp(0.0, max)
+}
+
 /// Minimal single-line text input (GPUI 0.3 ships no widget; based on the
 /// official `input` example, trimmed).
 /// shortcut: select-all is keyboard-only (no painted highlight, no drag
@@ -35,13 +75,11 @@ pub struct TextInput {
     masked: bool,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
+    /// Px the line is shifted left so the cursor stays in view (long inputs).
+    scroll_x: f32,
 }
 
 impl TextInput {
-    pub fn new(cx: &mut Context<Self>, placeholder: &str, masked: bool) -> Self {
-        Self::new_with(cx, placeholder, masked, "")
-    }
-
     pub fn new_localized(cx: &mut Context<Self>, en: &'static str, ar: &'static str, masked: bool) -> Self {
         Self::new_localized_with(cx, en, ar, masked, "")
     }
@@ -62,6 +100,7 @@ impl TextInput {
             masked,
             last_layout: None,
             last_bounds: None,
+            scroll_x: 0.0,
         }
     }
 
@@ -75,6 +114,7 @@ impl TextInput {
             masked,
             last_layout: None,
             last_bounds: None,
+            scroll_x: 0.0,
         }
     }
 
@@ -113,14 +153,6 @@ impl TextInput {
         cx.notify();
     }
 
-    pub fn clear(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.content.clear();
-        self.cursor = 0;
-        self.select_all = false;
-        window.notify_text_input_changed(&self.focus_handle);
-        cx.notify();
-    }
-
     fn display(&self) -> (String, usize) {
         // (display text, cursor byte offset within display text)
         if self.masked && !self.content.is_empty() {
@@ -150,7 +182,8 @@ impl TextInput {
     }
 
     fn set_cursor(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
-        self.cursor = offset.min(self.content.len());
+        // Mouse/IME offsets can land mid-char; slicing later would panic.
+        self.cursor = snap_boundary(&self.content, offset);
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify();
     }
@@ -255,7 +288,7 @@ impl TextInput {
         if !self.content.is_empty() {
             if let (Some(bounds), Some(line)) = (self.last_bounds, self.last_layout.as_ref()) {
                 if let Some(lp) = bounds.localize(&event.position) {
-                    let idx = line.closest_index_for_x(lp.x);
+                    let idx = line.closest_index_for_x(lp.x + px(self.scroll_x));
                     if self.masked {
                         let chars = idx / '•'.len_utf8();
                         target = self
@@ -338,8 +371,10 @@ impl EntityInputHandler for TextInput {
             self.cursor = 0;
             self.select_all = false;
         }
-        self.content.replace_range(self.cursor..self.cursor, new_text);
-        self.cursor += new_text.len();
+        let room = MAX_TYPED_BYTES.saturating_sub(self.content.len());
+        let text = fit_insert(new_text, room);
+        self.content.replace_range(self.cursor..self.cursor, text);
+        self.cursor += text.len();
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
     }
@@ -355,15 +390,15 @@ impl EntityInputHandler for TextInput {
         let start = self.offset_from_utf16(range_utf16.start);
         let end = self.offset_from_utf16(range_utf16.end);
         Some(Bounds::from_corners(
-            point(bounds.left() + line.x_for_index(start), bounds.top()),
-            point(bounds.left() + line.x_for_index(end), bounds.bottom()),
+            point(bounds.left() + line.x_for_index(start) - px(self.scroll_x), bounds.top()),
+            point(bounds.left() + line.x_for_index(end) - px(self.scroll_x), bounds.bottom()),
         ))
     }
 
     fn character_index_for_point(&mut self, point: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
         let lp = self.last_bounds?.localize(&point)?;
         let line = self.last_layout.as_ref()?;
-        Some(self.offset_to_utf16(line.closest_index_for_x(lp.x)))
+        Some(self.offset_to_utf16(line.closest_index_for_x(lp.x + px(self.scroll_x))))
     }
 }
 
@@ -374,6 +409,7 @@ struct TextElement {
 struct PrepaintState {
     line: Option<ShapedLine>,
     cursor: Option<PaintQuad>,
+    scroll: f32,
 }
 
 impl Element for TextElement {
@@ -410,29 +446,44 @@ impl Element for TextElement {
         };
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line = window.text_system().shape_line(display.into(), font_size, &[run], None);
+        let scroll = follow_scroll(
+            input.scroll_x,
+            f32::from(bounds.size.width),
+            f32::from(line.x_for_index(dcur)),
+            f32::from(line.width()),
+        );
         let cursor = input.focus_handle.is_focused(window).then(|| {
             fill(
                 Bounds::new(
-                    point(bounds.left() + line.x_for_index(dcur), bounds.top()),
+                    point(bounds.left() + line.x_for_index(dcur) - px(scroll), bounds.top()),
                     size(px(2.), bounds.bottom() - bounds.top()),
                 ),
                 rgb(Theme::accent()),
             )
         });
-        PrepaintState { line: Some(line), cursor }
+        PrepaintState { line: Some(line), cursor, scroll }
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui_kit::InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), state: &mut PrepaintState, window: &mut Window, cx: &mut App) {
         let fh = self.input.read(cx).focus_handle.clone();
         window.handle_input(&fh, ElementInputHandler::new(bounds, self.input.clone()), cx);
         let line = state.line.take().unwrap();
-        let _ = line.paint(bounds.origin, window.line_height(), TextAlign::Left, None, window, cx);
+        let scroll = state.scroll;
+        let _ = line.paint(
+            point(bounds.origin.x - px(scroll), bounds.origin.y),
+            window.line_height(),
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
         if let Some(cursor) = state.cursor.take() {
             window.paint_quad(cursor);
         }
         self.input.update(cx, |input, _| {
             input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
+            input.scroll_x = scroll;
         });
     }
 }
@@ -464,5 +515,51 @@ impl Render for TextInput {
             .py(px(9.0))
             .text_sm()
             .child(TextElement { input: cx.entity() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fit_insert, follow_scroll, snap_boundary};
+
+    #[test]
+    fn snap_boundary_never_splits_a_char() {
+        // "aé" — é is 2 bytes (offsets 1..3).
+        let s = "aé";
+        assert_eq!(snap_boundary(s, 0), 0);
+        assert_eq!(snap_boundary(s, 1), 1);
+        assert_eq!(snap_boundary(s, 2), 1, "mid-char snaps down");
+        assert_eq!(snap_boundary(s, 3), 3);
+        assert_eq!(snap_boundary(s, 99), 3, "clamped to len");
+        assert_eq!(snap_boundary("", 5), 0);
+    }
+
+    #[test]
+    fn fit_insert_respects_byte_room_at_boundaries() {
+        assert_eq!(fit_insert("hello", 10), "hello");
+        assert_eq!(fit_insert("hello", 5), "hello");
+        assert_eq!(fit_insert("hello", 3), "hel");
+        // Room landing inside é (bytes 1..3 of "aé…") drops to the boundary.
+        assert_eq!(fit_insert("aébc", 2), "a");
+        assert_eq!(fit_insert("aébc", 0), "");
+    }
+
+    #[test]
+    fn follow_scroll_keeps_cursor_visible() {
+        // Line fits the view: never scrolls.
+        assert_eq!(follow_scroll(50.0, 200.0, 10.0, 180.0), 0.0);
+        assert_eq!(follow_scroll(50.0, 200.0, 190.0, 200.0), 0.0);
+        // Cursor comfortably inside the window: unchanged.
+        assert_eq!(follow_scroll(100.0, 200.0, 150.0, 1000.0), 100.0);
+        assert_eq!(follow_scroll(100.0, 200.0, 300.0, 1000.0), 100.0);
+        // Cursor past the right edge / before the left edge: follows.
+        assert_eq!(follow_scroll(100.0, 200.0, 450.0, 1000.0), 250.0);
+        assert_eq!(follow_scroll(100.0, 200.0, 40.0, 1000.0), 40.0);
+        // Home key: back to the start.
+        assert_eq!(follow_scroll(100.0, 200.0, 0.0, 1000.0), 0.0);
+        // End of line: clamped to max scroll, never past the line end.
+        assert_eq!(follow_scroll(0.0, 200.0, 1000.0, 1000.0), 800.0);
+        // Stale prev beyond the (shrunk) line is clamped first.
+        assert_eq!(follow_scroll(900.0, 200.0, 850.0, 1000.0), 800.0);
     }
 }

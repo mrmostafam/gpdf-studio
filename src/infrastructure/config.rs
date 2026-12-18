@@ -239,9 +239,14 @@ fn save_to(path: &std::path::Path, settings: &Settings) -> std::io::Result<()> {
     }
     let text = serde_json::to_string_pretty(settings)
         .map_err(|e| std::io::Error::other(e.to_string()))?;
-    let tmp = path.with_extension("json.tmp");
+    // Per-process temp name: two instances saving at once must not rename
+    // each other's half-written sibling.
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
     cache_store(path, settings);
     Ok(())
 }

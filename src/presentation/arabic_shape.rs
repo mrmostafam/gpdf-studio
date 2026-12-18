@@ -267,7 +267,6 @@ fn joining(ch: char) -> Join {
     match ch {
         '\u{626}' | '\u{628}' | '\u{62a}' | '\u{62b}' | '\u{62c}' | '\u{62d}' | '\u{62e}' | '\u{633}' | '\u{634}' | '\u{635}' | '\u{636}' | '\u{637}' | '\u{638}' | '\u{639}' | '\u{63a}' | '\u{640}' | '\u{641}' | '\u{642}' | '\u{643}' | '\u{644}' | '\u{645}' | '\u{646}' | '\u{647}' | '\u{649}' | '\u{64a}' | '\u{679}' | '\u{67a}' | '\u{67b}' | '\u{67e}' | '\u{67f}' | '\u{680}' | '\u{683}' | '\u{684}' | '\u{686}' | '\u{687}' | '\u{6a4}' | '\u{6a6}' | '\u{6a9}' | '\u{6ad}' | '\u{6af}' | '\u{6b1}' | '\u{6b3}' | '\u{6bb}' | '\u{6be}' | '\u{6c1}' | '\u{6cc}' | '\u{6d0}' | '\u{200d}' => Join::Dual,
         '\u{622}' | '\u{623}' | '\u{624}' | '\u{625}' | '\u{627}' | '\u{629}' | '\u{62f}' | '\u{630}' | '\u{631}' | '\u{632}' | '\u{648}' | '\u{671}' | '\u{688}' | '\u{68c}' | '\u{68d}' | '\u{68e}' | '\u{691}' | '\u{698}' | '\u{6ba}' | '\u{6c0}' | '\u{6c5}' | '\u{6c6}' | '\u{6c7}' | '\u{6c8}' | '\u{6c9}' | '\u{6cb}' | '\u{6d2}' | '\u{6d3}' => Join::Right,
-        '\u{640}' => Join::Dual,
         _ => Join::Non,
     }
 }
@@ -300,6 +299,12 @@ fn shape_run(chars: &[char]) -> String {
 
 /// Byte offset of a logical cursor inside `visual(text)` output.
 pub fn visual_cursor(text: &str, logical_cursor: usize) -> usize {
+    // Callers pass char-aligned cursors, but never slice mid-char (panic):
+    // clamp to len and snap down to a boundary first.
+    let mut logical_cursor = logical_cursor.min(text.len());
+    while !text.is_char_boundary(logical_cursor) {
+        logical_cursor -= 1;
+    }
     #[derive(Clone, Copy, PartialEq)]
     enum Cls { Ar, Other }
     let mut runs: Vec<(Cls, Vec<char>, usize)> = Vec::new();
@@ -321,7 +326,7 @@ pub fn visual_cursor(text: &str, logical_cursor: usize) -> usize {
         if logical_cursor >= *start && logical_cursor <= run_end {
             if *cls == Cls::Ar {
                 let forms = shape_forms(chars);
-                let idx = text[*start..logical_cursor.min(text.len())].chars().count();
+                let idx = text[*start..logical_cursor].chars().count().min(forms.len());
                 let suffix: usize = forms[idx..].iter().map(|c| c.len_utf8()).sum();
                 return visual_pos + suffix;
             }
@@ -396,5 +401,32 @@ mod tests {
     fn cursor_maps_into_visual() {
         let v = super::visual_cursor("دمج", 0);
         assert_eq!(v, "\u{fe9e}\u{fee3}\u{fea9}".len());
+    }
+
+    #[test]
+    fn zwnj_is_preserved_and_breaks_joining() {
+        // Persian "mi-shavad" with ZWNJ (U+200C) between compound parts:
+        // shaping must keep the joiner (stripping it changes the word).
+        let out = visual("می‌شود");
+        assert!(out.contains('\u{200c}'), "ZWNJ lost in: {out:?}");
+    }
+
+    #[test]
+    fn persian_and_arabic_letter_variants_stay_distinct() {
+        // ی (U+06CC) vs ي (U+064A), ک (U+06A9) vs ك (U+0643): preserved
+        // as-is, never normalized into each other.
+        assert_ne!(visual("\u{06cc}"), visual("\u{064a}"));
+        assert_ne!(visual("\u{06a9}"), visual("\u{0643}"));
+        assert!(visual("\u{06cc}").chars().next().is_some());
+    }
+
+    #[test]
+    fn cursor_tolerates_mid_char_and_out_of_range_offsets() {
+        let text = "دمجé"; // é occupies bytes 6..8
+        let at_boundary = super::visual_cursor(text, 6);
+        assert_eq!(super::visual_cursor(text, 7), at_boundary, "mid-char snaps down, no panic");
+        assert_eq!(super::visual_cursor("aé", 2), 1);
+        assert_eq!(super::visual_cursor("abc", 99), 3);
+        assert_eq!(super::visual_cursor("", 0), 0);
     }
 }

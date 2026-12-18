@@ -4,7 +4,7 @@ use gpui_kit::{div, prelude::*, px, rgb, rgba, Entity, FontWeight};
 
 use crate::infrastructure::config;
 use crate::infrastructure::platform::reveal_path;
-use crate::presentation::components::ui::rtl_row;
+use crate::presentation::components::ui::{icon_tile, rtl_row};
 use crate::presentation::i18n;
 use crate::presentation::shell::ShellView;
 use crate::presentation::sidebar::tool_icon;
@@ -17,19 +17,7 @@ pub fn tool_card(entity: Entity<ShellView>, tool: Tool) -> impl IntoElement {
 
     let mut top = rtl_row().items_center().gap_2();
     top = top
-        .child(
-            div()
-                .w(px(36.0))
-                .h(px(36.0))
-                .rounded_lg()
-                .bg(rgba(Theme::with_alpha(accent, 0x26)))
-                .border_1()
-                .border_color(rgba(Theme::with_alpha(accent, 0x44)))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(tool_icon(tool).size(px(18.0)).text_color(rgb(accent))),
-        )
+        .child(icon_tile(tool_icon(tool), accent, 40.0, 20.0, true))
         .child(div().flex_1());
 
     if let Some(key) = tool.shortcut() {
@@ -51,21 +39,19 @@ pub fn tool_card(entity: Entity<ShellView>, tool: Tool) -> impl IntoElement {
         .id(format!("home-{}", tool.title()))
         .flex_1()
         .min_w_0()
-        .h(px(138.0))
+        .min_h(px(138.0))
         .p_4()
         .rounded_lg()
         .bg(rgb(Theme::panel_bg()))
         .border_1()
         .border_color(rgb(Theme::border()))
-        .shadow_sm()
         .cursor_pointer()
         .flex()
         .flex_col()
         .when(is_ar, |d| d.items_end())
         .hover(move |s| {
-            s.border_color(rgb(accent))
+            s.border_color(rgba(Theme::with_alpha(accent, 0x8c)))
                 .bg(rgb(Theme::control_bg()))
-                .shadow_md()
         })
         .on_click(move |_, _, cx| {
             entity.update(cx, |view, cx| {
@@ -77,7 +63,7 @@ pub fn tool_card(entity: Entity<ShellView>, tool: Tool) -> impl IntoElement {
         .child(
             div()
                 .mt_3()
-                .text_sm()
+                .text_base()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(Theme::text()))
                 .child(i18n::tool_title(tool)),
@@ -99,7 +85,7 @@ pub fn home(
 ) -> gpui_kit::Div {
     let is_ar = i18n::is_ar();
     let (qpdf_ok, qpdf_big, qpdf_checking) = {
-        let guard = engine.lock().unwrap();
+        let guard = engine.lock().unwrap_or_else(|e| e.into_inner());
         match guard.as_ref() {
             Some(e) => {
                 let v = e.version();
@@ -110,126 +96,110 @@ pub fn home(
         }
     };
 
-    let stat = |big: String, label: String, icon: IconName, color: u32, go_settings: Option<Entity<ShellView>>| {
-        let mut s = div()
-            .id(format!("home-stat-{label}"))
-            .flex_1()
-            .px_4()
-            .py_3p5()
-            .flex()
-            .flex_col()
-            .when(is_ar, |d| d.items_end());
-        if let Some(nav) = go_settings {
-            s = s.cursor_pointer().hover(|h| h.bg(rgb(Theme::hover_bg()))).on_click(
-                move |_, _, cx| {
-                    nav.update(cx, |v, cx| {
-                        v.navigate(Tool::Settings);
-                        cx.notify();
-                    });
-                },
-            );
-        }
-        s.child(
-            rtl_row()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .w(px(28.0))
-                        .h(px(28.0))
-                        .rounded_md()
-                        .bg(rgba(Theme::with_alpha(color, 0x24)))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::new(icon).size(px(15.0)).text_color(rgb(color))),
-                )
-                .child(
-                    div()
-                        .text_xl()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(if color == Theme::error() { color } else { Theme::text() }))
-                        .child(big),
-                ),
+    // One quiet status line — the only Home stat needing action (missing
+    // QPDF). Replaces the old hero-metric bar whose second stat was a
+    // non-actionable tool count the sidebar already shows.
+    let (status_text, status_color) = if qpdf_checking {
+        (
+            i18n::tr("Checking QPDF engine", "جارٍ فحص محرك QPDF"),
+            Theme::text_muted(),
         )
-        .child(div().mt_1().text_xs().text_color(rgb(Theme::text_muted())).child(label))
+    } else if qpdf_ok {
+        (
+            format!("QPDF {qpdf_big} — {}", i18n::tr("engine ready", "المحرك جاهز")),
+            Theme::success(),
+        )
+    } else {
+        (
+            i18n::tr("QPDF missing — click to configure", "QPDF غير موجود — اضغط للضبط"),
+            Theme::error(),
+        )
     };
 
-    let divider = || div().w(px(1.0)).my_3().bg(rgb(Theme::border()));
-
+    let stats_entity = entity.clone();
     let stats_bar = div()
-        .flex()
-        .when(is_ar, |d| d.flex_row_reverse())
-        .when(!is_ar, |d| d.flex_row())
+        .id("home-qpdf-status")
+        .px_4()
+        .py_3()
         .rounded_lg()
         .bg(rgb(Theme::panel_bg()))
         .border_1()
         .border_color(rgb(Theme::border()))
-        .shadow_sm()
-        .child(stat(
-            qpdf_big,
-            if qpdf_checking {
-                i18n::tr("Checking QPDF engine", "جارٍ فحص محرك QPDF")
-            } else if qpdf_ok {
-                i18n::tr("QPDF engine ready", "محرك QPDF جاهز")
-            } else {
-                i18n::tr("Click to configure QPDF", "اضغط لضبط QPDF")
-            },
-            IconName::FileCheck,
-            if qpdf_ok {
-                Theme::success()
-            } else if qpdf_checking {
-                Theme::text_muted()
-            } else {
-                Theme::error()
-            },
-            Some(entity.clone()),
-        ))
-        .child(divider())
-        .child(stat(
-            (Tool::ALL.len() - 2).to_string(),
-            i18n::tr("Offline PDF tools", "أداة PDF محلية"),
-            IconName::LayoutGrid,
-            Theme::accent(),
-            None,
-        ));
-
-    // Quick-drop hero banner: guides users to drop PDFs directly onto Home (drop opens a tool picker; click opens Merge)
-    let hero_entity = entity.clone();
-    let hero_drop = div()
-        .id("home-quick-drop")
-        .p_4()
-        .rounded_xl()
-        .bg(rgba(Theme::accent_tint_soft()))
-        .border_1()
-        .border_dashed()
-        .border_color(rgba(Theme::with_alpha(Theme::accent(), 0x80)))
         .cursor_pointer()
-        .hover(|s| {
-            s.bg(rgba(Theme::accent_tint()))
-                .border_color(rgb(Theme::accent()))
-        })
+        .hover(|s| s.bg(rgb(Theme::hover_bg())))
         .on_click(move |_, _, cx| {
-            hero_entity.update(cx, |v, cx| {
-                v.navigate(Tool::Merge);
+            stats_entity.update(cx, |v, cx| {
+                v.navigate(Tool::Settings);
                 cx.notify();
             });
         })
         .child(
             rtl_row()
                 .items_center()
-                .gap_3()
+                .gap_2()
+                .child(
+                    Icon::new(IconName::FileCheck)
+                        .size(px(15.0))
+                        .text_color(rgb(status_color)),
+                )
                 .child(
                     div()
-                        .w(px(40.0))
-                        .h(px(40.0))
-                        .rounded_lg()
+                        .text_sm()
+                        .text_color(rgb(if qpdf_ok {
+                            Theme::text()
+                        } else {
+                            status_color
+                        }))
+                        .child(status_text),
+                ),
+        );
+
+    // First run = nothing picked and nothing run yet (derived from the
+    // persisted recents/history, so no extra settings field): the hero
+    // trades its returning-user shortcut hint for the browse/trust one.
+    let saved = config::load();
+    let first_run = saved.recent_files.is_empty() && saved.history.is_empty();
+
+    // Quick-drop hero banner: guides users to drop PDFs directly onto Home (drop or click-browse opens the tool picker).
+    // The page's peak: it borrows the full drop_zone signature (48px circular badge, text_base label) so Home has one loud moment.
+    let hero_entity = entity.clone();
+    let hero_drop = div()
+        .id("home-quick-drop")
+        .px_6()
+        .py_6()
+        .rounded_xl()
+        .bg(rgba(Theme::accent_tint_soft()))
+        .border_1()
+        .border_dashed()
+        .border_color(rgba(Theme::with_alpha(Theme::accent(), 0x66)))
+        .cursor_pointer()
+        .hover(|s| {
+            s.bg(rgba(Theme::accent_tint()))
+                .border_color(rgba(Theme::with_alpha(Theme::accent(), 0xa6)))
+        })
+        .on_click(move |_, _, cx| {
+            if let Some(picked) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_files() {
+                hero_entity.update(cx, |v, cx| {
+                    v.offer_drop(picked);
+                    cx.notify();
+                });
+            }
+        })
+        .child(
+            rtl_row()
+                .items_center()
+                .gap_4()
+                .child(
+                    div()
+                        .w(px(48.0))
+                        .h(px(48.0))
+                        .rounded_full()
                         .bg(rgba(Theme::accent_tint()))
                         .flex()
                         .items_center()
                         .justify_center()
                         .flex_none()
-                        .child(Icon::new(IconName::Sparkles).size(px(19.0)).text_color(rgb(Theme::accent()))),
+                        .child(Icon::new(IconName::FileUp).size(px(24.0)).text_color(rgb(Theme::accent()))),
                 )
                 .child(
                     div()
@@ -240,7 +210,7 @@ pub fn home(
                         .when(is_ar, |d| d.items_end())
                         .child(
                             div()
-                                .text_sm()
+                                .text_base()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(Theme::text()))
                                 .child(i18n::tr(
@@ -250,22 +220,36 @@ pub fn home(
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(rgb(Theme::text_muted()))
                                 .child(i18n::tr(
-                                    "Press Ctrl+K to jump to any tool, or pick a workspace card below.",
-                                    "اضغط Ctrl+K للانتقال السريع لأي أداة، أو اختر أداة من البطاقات أدناه.",
+                                    if first_run {
+                                        "Drop a PDF anywhere, or click to browse, then choose a tool — your original is never modified."
+                                    } else {
+                                        "Press Ctrl+K to jump to any tool, or pick a workspace card below."
+                                    },
+                                    if first_run {
+                                        "أسقط ملف PDF في أي مكان أو اضغط للاستعراض ثم اختر أداة — الأصل لا يتغيّر أبدًا."
+                                    } else {
+                                        "اضغط Ctrl+K للانتقال السريع لأي أداة، أو اختر أداة من البطاقات أدناه."
+                                    },
                                 )),
                         ),
                 ),
         );
 
-    let mut root = div().flex().flex_col().gap_5().w_full().child(stats_bar).child(hero_drop);
+    // Distilled: the QPDF card only earns its place while checking or
+    // missing (the actionable states). Silent when the engine is ready —
+    // a healthy tool needs no announcement on every Home visit.
+    let mut root = div().flex().flex_col().gap_5().w_full();
+    if !qpdf_ok {
+        root = root.child(stats_bar);
+    }
+    root = root.child(hero_drop);
 
     // Recent files + recent operations, persisted in settings.json. Collected
     // and appended after the tool groups so the launchpad stays above the fold.
     let mut recent_sections: Vec<gpui_kit::Div> = Vec::new();
-    let saved = config::load();
     if !saved.recent_files.is_empty() {
         let mut section = div()
             .flex()
@@ -275,7 +259,7 @@ pub fn home(
                 rtl_row()
                     .items_center()
                     .gap_2()
-                    .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(Theme::accent())))
+                    .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgba(Theme::with_alpha(Theme::accent(), 0xbf))))
                     .child(
                         div()
                             .text_xs()
@@ -293,15 +277,12 @@ pub fn home(
                     .id(format!("home-recent-{}", name))
                     .px_3()
                     .py_2()
-                    .rounded_lg()
-                    .bg(rgb(Theme::panel_bg()))
-                    .border_1()
-                    .border_color(rgb(Theme::border()))
+                    .rounded_md()
                     .cursor_pointer()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .hover(|s| s.border_color(rgb(Theme::accent())))
+                    .hover(|s| s.bg(rgb(Theme::hover_bg())))
                     .on_click(move |_, _, cx| {
                         entity2.update(cx, |v, cx| {
                             v.offer_drop(vec![path.clone()]);
@@ -330,7 +311,7 @@ pub fn home(
                 rtl_row()
                     .items_center()
                     .gap_2()
-                    .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(Theme::info())))
+                    .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgba(Theme::with_alpha(Theme::info(), 0xbf))))
                     .child(
                         div()
                             .text_xs()
@@ -353,15 +334,12 @@ pub fn home(
                     .id(format!("home-history-{}-{label}", h.tool))
                     .px_3()
                     .py_2()
-                    .rounded_lg()
-                    .bg(rgb(Theme::panel_bg()))
-                    .border_1()
-                    .border_color(rgb(Theme::border()))
+                    .rounded_md()
                     .cursor_pointer()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .hover(|s| s.border_color(rgb(Theme::accent())))
+                    .hover(|s| s.bg(rgb(Theme::hover_bg())))
                     .on_click(move |_, _, cx| {
                         if let Some(o) = &output {
                             reveal_path(o);
@@ -425,7 +403,7 @@ pub fn home(
             rtl_row()
                 .items_center()
                 .gap_2()
-                .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(color)))
+                .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgba(Theme::with_alpha(color, 0xbf))))
                 .child(
                     div()
                         .text_xs()

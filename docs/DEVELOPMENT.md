@@ -20,14 +20,26 @@ cmd /c "\"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxi
 Linux: plain `cargo build && cargo test`.
 
 ## Layout
-See `ARCHITECTURE.md`. Rules: ≤ ~200 lines/file, no `unwrap` in production paths,
-secrets never in argv/logs, presentation never builds QPDF flags.
+See `ARCHITECTURE.md`. Rules: split files by responsibility on next touch
+(the shell and several views exceed ~200 lines today), no `unwrap` in
+production paths, secrets never in argv/logs, presentation never builds
+QPDF flags.
 
 ## Distribution
+- **GitHub release** (`.github/workflows/release.yml`, on `v*` tags): builds
+  everything on GitHub Actions and attaches all three installers to the
+  release — Windows setup, Ubuntu `.deb`, Fedora `.rpm`. In CI, QPDF is
+  downloaded from the official qpdf GitHub release (latest version,
+  SHA-256-verified against the published `.sha256` manifest) for both
+  platforms; the Windows job normalizes the VC++ runtime next to it.
 - **Installer** (`scripts/build-installer.ps1`): self-contained setup embedding
   the app, QPDF, Pdfium, and the VC++ runtime (payload staged into
   `installer/payload/`; the Pdfium download is SHA-256-pinned and verified).
   `-Sign -CertThumbprint <t>` code-signs the setup exe.
+- **Linux packages** (`scripts/package-linux.sh <qpdf> <libqpdf.so> <libpdfium.so>`):
+  stages `/usr/lib/gpdf-studio` (app + bundled `qpdf` + `libqpdf` + `libpdfium`,
+  `$ORIGIN` rpath via patchelf), then builds the `.deb` (dpkg-deb) and the
+  `.rpm` (rpmbuild, hand-declared `Requires`, `AutoReqProv: no`).
 - **Portable zip** (`scripts/package-windows.ps1 [-WithQpdf]`): the app plus
   `pdfium.dll` always; QPDF and its DLLs only with `-WithQpdf`.
 

@@ -88,6 +88,10 @@ impl RenderView {
     }
 
     pub fn set_picked(&mut self, path: PathBuf) {
+        // Mid-run drops/picks must not swap files under the in-flight operation.
+        if matches!(self.status, Status::Running) {
+            return;
+        }
         crate::presentation::components::ui::record_recent(&path);
         self.output = Some(self.suggested_output(&path));
         self.picked = Some(path);
@@ -110,27 +114,56 @@ impl RenderView {
     fn status_panel(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         match &self.status {
             Status::Idle => status_idle(i18n::tr(
-                "Render pages to PNG images, extract the text, or save the embedded images.",
-                "حوّل الصفحات إلى صور PNG أو استخرج النص أو الصور المدمجة. ملفات PDF المحمية بكلمة مرور غير مدعومة هنا.",
+                "Render pages to PNG images, extract the text, save the embedded images, or stamp a watermark on every page.",
+                "حوّل الصفحات إلى صور PNG، أو استخرج النص أو الصور المدمجة، أو ضع علامة مائية على كل صفحة.",
             )),
             Status::Running => {
                 let entity = cx.entity();
                 let cancel = self.cancel.clone();
                 crate::presentation::components::ui::status_running_cancel(
-                    i18n::tr("Rendering…", "جارٍ التنفيذ…"),
+                    match self.mode {
+                        Mode::PageImages => i18n::tr("Rendering pages to images…", "جارٍ تصيير الصفحات إلى صور…"),
+                        Mode::Text => i18n::tr("Extracting text…", "جارٍ استخراج النص…"),
+                        Mode::EmbeddedImages => i18n::tr("Extracting embedded images…", "جارٍ استخراج الصور المدمجة…"),
+                        Mode::Watermark => i18n::tr("Stamping watermark…", "جارٍ وضع العلامة المائية…"),
+                    },
                     "render-cancel",
                     move |_, _, cx| {
                         cancel.store(true, Ordering::Relaxed);
-                        entity.update(cx, |v, cx| cx.notify());
+                        entity.update(cx, |_v, cx| cx.notify());
                     },
                 )
             }
-            Status::Done(report) => status_success(
-                "ren",
-                i18n::tr("Complete", "اكتمل"),
-                Some(format!("{} {} → {}", report.count, i18n::tr("item(s)", "عنصر"), report.output.display())),
-                Some(report.output.clone()),
-            ),
+            Status::Done(report) => {
+                // `count` means pages (images/text/watermark) or images
+                // (embedded); name the actual result, pluralized.
+                let n = report.count;
+                let one = n == 1;
+                let (title, noun) = match self.mode {
+                    Mode::PageImages => (
+                        i18n::tr("Pages rendered", "تم تصيير الصفحات"),
+                        if one { i18n::tr("page image saved to", "صورة صفحة محفوظة في") } else { i18n::tr("page images saved to", "صورة صفحة محفوظة في") },
+                    ),
+                    Mode::Text => (
+                        i18n::tr("Text extracted", "تم استخراج النص"),
+                        if one { i18n::tr("page of text saved to", "صفحة نص محفوظة في") } else { i18n::tr("pages of text saved to", "صفحة نص محفوظة في") },
+                    ),
+                    Mode::EmbeddedImages => (
+                        i18n::tr("Images extracted", "تم استخراج الصور"),
+                        if one { i18n::tr("embedded image saved to", "صورة مدمجة محفوظة في") } else { i18n::tr("embedded images saved to", "صورة مدمجة محفوظة في") },
+                    ),
+                    Mode::Watermark => (
+                        i18n::tr("Watermark applied", "تم وضع العلامة المائية"),
+                        if one { i18n::tr("page watermarked in", "صفحة موسومة في") } else { i18n::tr("pages watermarked in", "صفحة موسومة في") },
+                    ),
+                };
+                status_success(
+                    "ren",
+                    title,
+                    Some(i18n::shape_if_ar(&format!("{n} {noun} → {}", report.output.display()))),
+                    Some(report.output.clone()),
+                )
+            }
             Status::Failed { message, details } => {
                 let entity = cx.entity();
                 let show = self.show_details;
@@ -195,6 +228,7 @@ impl Render for RenderView {
                     "ren-in",
                     i18n::tr("Input PDF", "ملف PDF المدخل"),
                     path,
+                    running,
                     move |_, _, cx| {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
                             browse_entity.update(cx, |v, cx| {
@@ -206,6 +240,7 @@ impl Render for RenderView {
                     move |_, _, cx| {
                         clear_entity.update(cx, |v, cx| {
                             v.picked = None;
+                            v.output = None;
                             v.status = Status::Idle;
                             cx.notify();
                         });
@@ -277,14 +312,24 @@ impl Render for RenderView {
                     "render-run",
                     Icon::new(IconName::Image),
                     if running {
-                        i18n::tr("Working…", "جارٍ العمل…")
+                        match mode {
+                            Mode::PageImages => i18n::tr("Rendering…", "جارٍ التصيير…"),
+                            Mode::Text => i18n::tr("Extracting…", "جارٍ الاستخراج…"),
+                            Mode::EmbeddedImages => i18n::tr("Extracting…", "جارٍ الاستخراج…"),
+                            Mode::Watermark => i18n::tr("Stamping…", "جارٍ الوضع…"),
+                        }
                     } else {
-                        i18n::tr("Start", "ابدأ")
+                        match mode {
+                            Mode::PageImages => i18n::tr("Render Pages to PNG", "تصيير الصفحات إلى PNG"),
+                            Mode::Text => i18n::tr("Extract Text", "استخراج النص"),
+                            Mode::EmbeddedImages => i18n::tr("Extract Embedded Images", "استخراج الصور المدمجة"),
+                            Mode::Watermark => i18n::tr("Add Watermark", "إضافة علامة مائية"),
+                        }
                     },
                     running,
                     move |_, _, cx| {
                         let watermark_text = watermark_input.read(cx).content().trim().to_string();
-                        let pw_text = password_input.read(cx).content().trim().to_string();
+                        let pw_text = password_input.read(cx).content().to_string();
                         let pw = if pw_text.is_empty() { None } else { Some(pw_text) };
                         let mut fail = |msg: String| {
                             entity.update(cx, |v, cx| {
@@ -297,7 +342,10 @@ impl Render for RenderView {
                             return;
                         };
                         let Some(output) = output.clone() else {
-                            fail(i18n::tr("Choose an output first.", "اختر المخرج أولًا."));
+                            fail(match mode {
+                                Mode::Text | Mode::Watermark => i18n::tr("Choose an output file first.", "اختر ملف إخراج أولًا."),
+                                _ => i18n::tr("Choose an output folder first.", "اختر مجلد إخراج أولًا."),
+                            });
                             return;
                         };
                         if mode == Mode::Watermark && watermark_text.is_empty() {

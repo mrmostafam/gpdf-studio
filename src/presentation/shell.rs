@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::{
-    div, prelude::*, px, rgb, rgba, AnimationExt, Context, Entity, ExternalPaths, FontWeight,
-    InteractiveElement, Point, Render, ScrollHandle, Window,
+    div, prelude::*, px, rgb, AnimationExt, Context, Entity, ExternalPaths, FontWeight,
+    InteractiveElement, MouseButton, Point, Render, ScrollHandle, Window,
 };
 
 use crate::application::{engine_handle, EngineHandle, PdfEngine};
@@ -14,7 +14,9 @@ use crate::infrastructure::config;
 use crate::infrastructure::qpdf::{QpdfEngine, StdRunner};
 use crate::presentation::components::drop::{files_for_tool, is_batch_tool, pdf_paths};
 use crate::presentation::components::text_input::TextInput;
-use crate::presentation::components::ui::rtl_row;
+use crate::presentation::components::ui::{
+    icon_tile, rtl_row, scroll_thumb, thumb_drag_offset, thumb_geometry,
+};
 use crate::presentation::i18n;
 use crate::presentation::sidebar::tool_icon;
 use crate::presentation::state::Tool;
@@ -62,6 +64,14 @@ fn adopt_engine(
     current.is_none()
 }
 
+/// Workspace scrollbar track length (px): the viewport height minus the
+/// 64px of window chrome, at least 40px. Thumb geometry/drag math lives in
+/// `components::ui` (`thumb_geometry` / `thumb_drag_offset` / `scroll_thumb`),
+/// shared with the preview panes.
+fn scrollbar_track(viewport_h: f32) -> f32 {
+    (viewport_h - 64.0).max(40.0)
+}
+
 /// Root view: custom titlebar + sidebar navigation + scrollable workspace.
 pub struct ShellView {
     tool: Tool,
@@ -70,6 +80,8 @@ pub struct ShellView {
     engine_checked: bool,
     focus_handle: gpui_kit::FocusHandle,
     scroll_handle: ScrollHandle,
+    /// While dragging the workspace scrollbar thumb: (start mouse y, start scroll offset).
+    scrollbar_drag: Option<(f32, f32)>,
     sidebar_scroll: ScrollHandle,
     sidebar_collapsed: bool,
     show_palette: bool,
@@ -100,7 +112,8 @@ pub struct ShellView {
 impl ShellView {
     pub fn new_with_files(cx: &mut Context<Self>, initial_files: Vec<PathBuf>) -> Self {
         let settings = config::load();
-        // Arabic temporarily disabled until its UI is reworked; ignore any saved "ar".
+        // Arabic disabled by user request (2026-12-18) until further notice;
+        // i18n/RTL infrastructure stays dormant in the tree.
         i18n::set_lang(i18n::Lang::En);
         let dark = match settings.theme.as_deref() {
             Some("light") => false,
@@ -142,7 +155,7 @@ impl ShellView {
                 })
                 .await;
             let missing = {
-                let mut guard = engine_handle_bg.lock().unwrap();
+                let mut guard = engine_handle_bg.lock().unwrap_or_else(|e| e.into_inner());
                 adopt_engine(&mut guard, found)
             };
             let missing_msg = if missing {
@@ -177,6 +190,7 @@ impl ShellView {
             engine: handle.clone(),
             engine_checked: false,
             scroll_handle: ScrollHandle::new(),
+            scrollbar_drag: None,
             sidebar_scroll: ScrollHandle::new(),
             sidebar_collapsed: false,
             show_palette: false,
@@ -286,12 +300,23 @@ impl ShellView {
 
 
     /// Fixed page header (rendered outside the scroll area so it stays
-    /// visible while long tool pages scroll under it).
+    /// visible while long tool pages scroll under it). Quieter: the header
+    /// carries the panel surface + neutral border as the Home cards do —
+    /// category color lives on the tile glyph only, so the pinned band
+    /// identifies the page without competing with the work below it.
     fn page_header(&self) -> impl IntoElement {
         let is_ar = i18n::is_ar();
         let accent = self.tool.category_accent();
 
-        let mut header = rtl_row().items_center().gap_3();
+        let mut header = rtl_row()
+            .items_center()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .rounded_lg()
+            .bg(rgb(Theme::panel_bg()))
+            .border_1()
+            .border_color(rgb(Theme::border()));
         header = header
             .child(if self.tool == Tool::Home {
                 gpui_kit::img(Theme::logo_path())
@@ -300,18 +325,7 @@ impl ShellView {
                     .flex_none()
                     .into_any_element()
             } else {
-                div()
-                    .w(px(40.0))
-                    .h(px(40.0))
-                    .rounded_lg()
-                    .bg(rgba(Theme::with_alpha(accent, 0x26)))
-                    .border_1()
-                    .border_color(rgba(Theme::with_alpha(accent, 0x44)))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_none()
-                    .child(tool_icon(self.tool).size(px(20.0)).text_color(rgb(accent)))
+                icon_tile(tool_icon(self.tool), accent, 40.0, 20.0, true)
                     .into_any_element()
             })
             .child(
@@ -325,7 +339,7 @@ impl ShellView {
                     .child(
                         div()
                             .text_xl()
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(Theme::text()))
                             .child(i18n::tool_title(self.tool)),
                     )
@@ -504,6 +518,17 @@ impl ShellView {
         move |paths, _, cx| {
             let pdfs = pdf_paths(paths);
             if pdfs.is_empty() {
+                // Non-PDF drops used to vanish silently; say why nothing happened.
+                if !paths.paths().is_empty() {
+                    toast(
+                        cx,
+                        i18n::tr(
+                            "Only PDF files can be opened here.",
+                            "يمكن فتح ملفات PDF فقط هنا.",
+                        ),
+                        false,
+                    );
+                }
                 return;
             }
             entity.update(cx, |view, cx| {
@@ -553,6 +578,7 @@ impl ShellView {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(Theme::text()))
@@ -642,29 +668,23 @@ impl Render for ShellView {
             );
         }
 
-        // Custom scrollbar thumb geometry from the scroll handle state.
+        // Draggable workspace scrollbar thumb (always visible when content overflows).
         let viewport_h = f32::from(window.viewport_size().height);
-        let max_off = f32::from(self.scroll_handle.max_offset().y);
-        let cur_off = -f32::from(self.scroll_handle.offset().y);
-        let scrollbar = if max_off > 0.0 && viewport_h > 0.0 {
-            let track = (viewport_h - 64.0).max(40.0);
-            let thumb_h = (track * track / (track + max_off)).clamp(28.0, track);
-            let thumb_top = (cur_off / max_off) * (track - thumb_h);
-            Some(
-                div()
-                    .absolute()
-                    .top(px(8.0 + thumb_top))
-                    .when(!is_ar, |d| d.right(px(4.0)))
-                    .when(is_ar, |d| d.left(px(4.0)))
-                    .w(px(6.0))
-                    .h(px(thumb_h))
-                    .rounded_full()
-                    .hover(|s| s.bg(rgb(Theme::accent())))
-                    .bg(rgba(Theme::with_alpha(Theme::text_dim(), 0x88))),
+        let scrollbar = (viewport_h > 0.0).then(|| {
+            let down_entity = entity.clone();
+            scroll_thumb(
+                "workspace-scrollbar-thumb",
+                scrollbar_track(viewport_h),
+                &self.scroll_handle,
+                move |e, _, cx| {
+                    cx.stop_propagation();
+                    let y = f32::from(e.position.y);
+                    down_entity.update(cx, |v, _cx| {
+                        v.scrollbar_drag = Some((y, -f32::from(v.scroll_handle.offset().y)));
+                    });
+                },
             )
-        } else {
-            None
-        };
+        }).flatten();
 
         let drop_entity = entity.clone();
         let root = Theme::app_bg()
@@ -768,16 +788,17 @@ impl Render for ShellView {
             );
         }
         // Pinned header: stays put while the tool body scrolls beneath it.
+        // No hairline divider below it any more — the header band's own
+        // border is the separator, so the pinned footprint stays ~the same.
         main_col = main_col.child(
-            div().px_8().pt_5().flex().flex_row().justify_center().child(
+            div().px_8().pt_4().flex().flex_row().justify_center().child(
                 div()
                     .w_full()
                     .max_w(px(900.0))
                     .when(is_ar, |d| d.ml_auto())
                     .flex()
                     .flex_col()
-                    .child(self.page_header())
-                    .child(div().h(px(1.0)).w_full().mt_4().bg(rgb(Theme::border()))),
+                    .child(self.page_header()),
             ),
         );
         main_col = main_col.child(
@@ -806,7 +827,37 @@ impl Render for ShellView {
         );
 
         row = row.child(main_col);
-        root.child(crate::presentation::titlebar::titlebar(
+        let drag_entity = entity.clone();
+        let drag_end_entity = entity.clone();
+        root.on_mouse_move(move |e, window, cx| {
+            let y = f32::from(e.position.y);
+            let dragging = e.dragging();
+            let viewport_h = f32::from(window.viewport_size().height);
+            drag_entity.update(cx, |v, cx| {
+                // Interrupted gesture (released outside the window, focus
+                // lost): the mouse-up never arrived — end the drag instead
+                // of scrolling on the next plain hover.
+                if !dragging {
+                    v.scrollbar_drag = None;
+                    return;
+                }
+                let Some((start_y, start_cur)) = v.scrollbar_drag else { return };
+                if viewport_h <= 0.0 {
+                    return;
+                }
+                let max_off = f32::from(v.scroll_handle.max_offset().y);
+                let track = scrollbar_track(viewport_h);
+                let Some((thumb_h, _)) = thumb_geometry(track, max_off, start_cur) else { return };
+                let new_cur = thumb_drag_offset(start_cur, start_y, y, max_off, track - thumb_h);
+                let x = v.scroll_handle.offset().x;
+                v.scroll_handle.set_offset(Point { x, y: px(-new_cur) });
+                cx.notify();
+            });
+        })
+        .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+            drag_end_entity.update(cx, |v, _cx| v.scrollbar_drag = None);
+        })
+        .child(crate::presentation::titlebar::titlebar(
             entity.clone(),
             self.sidebar_collapsed,
             if vw >= px(980.0) { 320.0 } else { 200.0 },
@@ -888,5 +939,13 @@ mod tests {
         let mut current: Option<Arc<dyn PdfEngine>> = None;
         assert!(adopt_engine(&mut current, None));
         assert!(current.is_none());
+    }
+
+    #[test]
+    fn scrollbar_track_subtracts_chrome_and_floors_at_40() {
+        // Thumb geometry/drag math is covered by the shared ui tests.
+        assert_eq!(super::scrollbar_track(664.0), 600.0);
+        assert_eq!(super::scrollbar_track(80.0), 40.0);
+        assert_eq!(super::scrollbar_track(0.0), 40.0);
     }
 }

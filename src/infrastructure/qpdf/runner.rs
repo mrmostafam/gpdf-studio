@@ -27,6 +27,32 @@ pub trait ProcessRunner: Send + Sync {
     }
 }
 
+/// Cap on captured QPDF stderr (stdout stays uncapped: attachment bytes).
+const MAX_STDERR_BYTES: usize = 4 * 1024 * 1024;
+
+/// Drain `r` to EOF, keeping at most `cap` bytes; second value reports
+/// whether anything was dropped.
+fn read_capped<R: Read>(r: &mut R, cap: usize) -> (Vec<u8>, bool) {
+    let mut kept = Vec::new();
+    let mut dropped = false;
+    let mut buf = [0u8; 8192];
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                let room = cap.saturating_sub(kept.len());
+                let take = room.min(n);
+                kept.extend_from_slice(&buf[..take]);
+                if take < n {
+                    dropped = true;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    (kept, dropped)
+}
+
 /// `std::process` implementation. Never a shell; argv passed element-wise.
 pub struct StdRunner;
 
@@ -70,9 +96,17 @@ impl ProcessRunner for StdRunner {
         });
         let mut err_pipe = child.stderr.take();
         let err_thread = std::thread::spawn(move || {
+            // Diagnostics only: keep the first MAX_STDERR_BYTES, but keep
+            // draining so a chatty child never blocks on a full pipe. The
+            // tail (usually the fatal line) is cut — shortcut: raise the cap
+            // or keep head+tail if a real file ever hides its error past it.
             let mut buf = Vec::new();
+            let mut dropped = false;
             if let Some(p) = err_pipe.as_mut() {
-                let _ = p.read_to_end(&mut buf);
+                (buf, dropped) = read_capped(p, MAX_STDERR_BYTES);
+            }
+            if dropped {
+                buf.extend_from_slice(b"\n... (stderr truncated)");
             }
             buf
         });
@@ -137,5 +171,23 @@ impl ProcessRunner for FakeRunner {
             *self.seen_argfile.lock().unwrap() = Some(content);
         }
         Ok(self.output.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_capped;
+    use std::io::Cursor;
+
+    #[test]
+    fn read_capped_keeps_head_and_reports_drops() {
+        let (kept, dropped) = read_capped(&mut Cursor::new(b"hello world".to_vec()), 5);
+        assert_eq!(kept, b"hello");
+        assert!(dropped);
+        let (kept, dropped) = read_capped(&mut Cursor::new(b"exact".to_vec()), 5);
+        assert_eq!(kept, b"exact");
+        assert!(!dropped);
+        let (kept, dropped) = read_capped(&mut Cursor::new(Vec::new()), 5);
+        assert!(kept.is_empty() && !dropped);
     }
 }

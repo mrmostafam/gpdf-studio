@@ -39,9 +39,11 @@ fn bind_pdfium_inner() -> AppResult<Pdfium> {
             }
         }
     }
-    // Dev fallback: staged payload in the repo (shortcut: only used in dev
-    // trees; harmless in production where the exe folder wins first).
-    candidates.push(PathBuf::from("installer/payload"));
+    // Dev fallback: staged payload in the repo, absolute (never relative to
+    // the CWD, which in release could be an attacker-chosen folder). Debug
+    // only: release builds ship pdfium.dll beside the exe.
+    #[cfg(debug_assertions)]
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("installer").join("payload"));
     for dir in &candidates {
         let name = Pdfium::pdfium_platform_library_name_at_path(dir);
         if Path::new(&name).is_file() {
@@ -60,6 +62,51 @@ fn bind_pdfium_inner() -> AppResult<Pdfium> {
 
 
 
+/// True when both paths name the same file. Canonicalizes when possible so
+/// relative/absolute/`.`-segment variants match; falls back to an absolute
+/// lexical form (the input may not exist yet when this runs).
+fn same_path(a: &Path, b: &Path) -> bool {
+    fn norm(p: &Path) -> String {
+        let abs = std::fs::canonicalize(p)
+            .unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
+        abs.to_string_lossy().to_lowercase()
+    }
+    norm(a) == norm(b)
+}
+
+/// Render & Extract bypasses the QPDF engine's output-exists guard, so the
+/// "original is never overwritten" rule is enforced here instead.
+fn reject_same_file(input: &Path, output: &Path) -> AppResult<()> {
+    if same_path(input, output) {
+        return Err(AppError::OutputExists { path: output.to_path_buf() });
+    }
+    Ok(())
+}
+
+/// Refuse any pre-existing output file (the QPDF guard's rule, mirrored).
+fn reject_existing(output: &Path) -> AppResult<()> {
+    if output.exists() {
+        return Err(AppError::OutputExists { path: output.to_path_buf() });
+    }
+    Ok(())
+}
+
+/// Refuse when `dir` already holds a file named `<prefix>…` (optionally
+/// requiring a digit right after the prefix, for page/image numbering).
+fn reject_prefixed(dir: &Path, prefix: &str, digit_after: bool) -> AppResult<()> {
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(rest) = name.strip_prefix(prefix) {
+                if !digit_after || rest.starts_with(|c: char| c.is_ascii_digit()) {
+                    return Err(AppError::OutputExists { path: entry.path() });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn stem_of(input: &Path) -> String {
     input
         .file_stem()
@@ -70,12 +117,13 @@ fn stem_of(input: &Path) -> String {
 
 /// Render every page to `<stem>-page-N.png` in `output_dir` (width 1600).
 pub fn export_pages_as_images(input: &Path, output_dir: &Path, cancel: &AtomicBool, password: Option<&str>) -> AppResult<RenderReport> {
+    let stem = stem_of(input);
+    reject_prefixed(output_dir, &format!("{stem}-page-"), true)?;
     let pdfium = get_pdfium()?;
     let document = pdfium.load_pdf_from_file(input, password).map_err(pdf_err)?;
     std::fs::create_dir_all(output_dir)
         .map_err(|e| AppError::Other(format!("cannot create output folder: {e}")))?;
     let config = PdfRenderConfig::new().set_target_width(1600).set_maximum_height(2200);
-    let stem = stem_of(input);
     let mut count = 0;
     for (index, page) in document.pages().iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
@@ -95,6 +143,8 @@ pub fn export_pages_as_images(input: &Path, output_dir: &Path, cancel: &AtomicBo
 
 /// Extract all page text into `output_file` (UTF-8 .txt).
 pub fn extract_text(input: &Path, output_file: &Path, cancel: &AtomicBool, password: Option<&str>) -> AppResult<RenderReport> {
+    reject_same_file(input, output_file)?;
+    reject_existing(output_file)?;
     let pdfium = get_pdfium()?;
     let document = pdfium.load_pdf_from_file(input, password).map_err(pdf_err)?;
     let mut text = String::new();
@@ -116,11 +166,12 @@ pub fn extract_text(input: &Path, output_file: &Path, cancel: &AtomicBool, passw
 
 /// Save every embedded raster image to `output_dir` as JPEG.
 pub fn extract_images(input: &Path, output_dir: &Path, cancel: &AtomicBool, password: Option<&str>) -> AppResult<RenderReport> {
+    let stem = stem_of(input);
+    reject_prefixed(output_dir, &format!("{stem}-p"), true)?;
     let pdfium = get_pdfium()?;
     let document = pdfium.load_pdf_from_file(input, password).map_err(pdf_err)?;
     std::fs::create_dir_all(output_dir)
         .map_err(|e| AppError::Other(format!("cannot create output folder: {e}")))?;
-    let stem = stem_of(input);
     let mut count = 0;
     for (page_index, page) in document.pages().iter().enumerate() {
         for (object_index, object) in page.objects().iter().enumerate() {
@@ -149,16 +200,26 @@ pub fn watermark_pdf(
     output: &Path,
     text: &str,
     page_numbers: bool,
-    _cancel: &AtomicBool,
+    cancel: &AtomicBool,
     password: Option<&str>,
 ) -> AppResult<RenderReport> {
+    reject_same_file(input, output)?;
+    reject_existing(output)?;
     let pdfium = get_pdfium()?;
     let mut document = pdfium.load_pdf_from_file(input, password).map_err(pdf_err)?;
     let font = document.fonts_mut().helvetica();
     let text = text.to_string();
+    // The watermark closure runs per page inside Pdfium and cannot return
+    // AppError::Cancelled; it flags the abort and skips work, we error
+    // before saving below.
+    let aborted = AtomicBool::new(false);
     document
         .pages()
         .watermark(|group, index, width, height| {
+            if cancel.load(Ordering::Relaxed) {
+                aborted.store(true, Ordering::Relaxed);
+                return Ok(());
+            }
             if page_numbers {
                 let mut page_number =
                     PdfPageTextObject::new(&document, format!("Page {}", index + 1), font, PdfPoints::new(14.0))?;
@@ -180,6 +241,9 @@ pub fn watermark_pdf(
             Ok(())
         })
         .map_err(pdf_err)?;
+    if aborted.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) {
+        return Err(AppError::Cancelled);
+    }
     let count = document.pages().len().max(0) as usize;
     document.save_to_file(output).map_err(pdf_err)?;
     Ok(RenderReport { output: output.to_path_buf(), count })
@@ -207,12 +271,19 @@ pub fn render_thumbnails(
             return Err(AppError::Cancelled);
         }
         let dest = output_dir.join(format!("page-{}.png", index + 1));
-        if !dest.exists() {
+        let missing = !dest.exists() || std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0) == 0;
+        if missing {
+            // Save beside the target, then rename: an interrupted save can
+            // never leave a truncated PNG that the reuse check would keep.
+            // (`.tmp.png`: the image crate infers format from the extension.)
+            let tmp = output_dir.join(format!("page-{}.tmp.png", index + 1));
             page.render_with_config(&config)
                 .map_err(pdf_err)?
                 .as_image()
                 .map_err(pdf_err)?
-                .save(&dest)
+                .save(&tmp)
+                .map_err(|e| AppError::Other(format!("cannot save {}: {e}", dest.display())))?;
+            std::fs::rename(&tmp, &dest)
                 .map_err(|e| AppError::Other(format!("cannot save {}: {e}", dest.display())))?;
         }
         out.push(dest);
@@ -223,6 +294,25 @@ pub fn render_thumbnails(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_path_matches_canonical_and_lexical_variants() {
+        let dir = std::env::temp_dir().join(format!("gpdf-samepath-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("doc.pdf");
+        std::fs::write(&file, b"%PDF-fake").unwrap();
+
+        assert!(same_path(&file, &file));
+        // `dir/./doc.pdf` names the same file lexically and canonically.
+        let dotted = dir.join(".").join("doc.pdf");
+        assert!(same_path(&file, &dotted), "dotted variant must match");
+        // A different file never matches.
+        assert!(!same_path(&file, &dir.join("other.pdf")));
+        assert!(reject_same_file(&file, &dotted).is_err());
+        assert!(reject_same_file(&file, &dir.join("other.pdf")).is_ok());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Live test against the staged pdfium.dll + repo sample PDF.
     /// Skips silently when the library is unavailable.
@@ -263,6 +353,35 @@ mod tests {
         assert!(report.count >= 1);
         assert!(wm_out.is_file());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_text_refuses_to_overwrite_an_existing_file() {
+        let dir = std::env::temp_dir().join(format!("gpdf-render-exists-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("doc.pdf");
+        let existing = dir.join("doc.txt");
+        std::fs::write(&input, b"%PDF-fake").unwrap();
+        std::fs::write(&existing, b"precious notes").unwrap();
+        let cancel = AtomicBool::new(false);
+        let err = extract_text(&input, &existing, &cancel, None).unwrap_err();
+        assert!(matches!(err, AppError::OutputExists { .. }), "got {err:?}");
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "precious notes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn page_images_refuse_a_folder_that_already_has_outputs() {
+        let dir = std::env::temp_dir().join(format!("gpdf-render-pages-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("att2.pdf");
+        std::fs::write(&input, b"%PDF-fake").unwrap();
+        std::fs::write(dir.join("att2-page-1.png"), b"old").unwrap();
+        let cancel = AtomicBool::new(false);
+        let err = export_pages_as_images(&input, &dir, &cancel, None).unwrap_err();
+        assert!(matches!(err, AppError::OutputExists { .. }), "got {err:?}");
+        assert_eq!(std::fs::read(dir.join("att2-page-1.png")).unwrap(), b"old");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

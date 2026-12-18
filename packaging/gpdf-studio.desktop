@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=GPDF Studio
+Comment=Fast, offline desktop app for everyday PDF work
+Exec=/usr/bin/gpdf-studio %F
+Icon=gpdf-studio
+Terminal=false
+Categories=Office;Utility;
+MimeType=application/pdf;
